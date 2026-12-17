@@ -107,3 +107,32 @@ export interface BomCalculationResult {
   totalPortionsPlanned: number;
   items: BomIngredientBreakdown[];
 }
+
+export type ChatSessionStatus = 'open' | 'closed';
+
+export type ChatSenderRole = 'client' | 'admin';
+
+export interface ChatSession {
+  id: string;
+  client_name: string;
+  client_contact?: string | null;
+  topic: string;
+  status: ChatSessionStatus;
+  last_message_at: string;
+  created_at?: string;
+  updated_at?: string;
+}
+
+export interface ChatMessage {
+  id: string;
+  session_id: string;
+  sender_role: ChatSenderRole;
+  sender_name: string;
+  content: string;
+  created_at: string;
+}
+
+export interface ChatSessionWithPreview extends ChatSession {
+  last_message?: ChatMessage | null;
+  message_count: number;
+}

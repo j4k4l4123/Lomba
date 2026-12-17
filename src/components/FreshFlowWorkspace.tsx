@@ -5,6 +5,7 @@ import {
   Calculator,
   Database,
   Leaf,
+  MessageSquare,
   RefreshCw,
   Warehouse,
 } from 'lucide-react';
@@ -16,10 +17,12 @@ import type {
   MenuWithRecipe,
 } from '@/lib/domain/types';
 import { BomCalculatorTab } from './BomCalculatorTab';
+import { ClientChatWidget } from './ClientChatWidget';
+import { LiveChatTab } from './LiveChatTab';
 import { RecipesTab } from './RecipesTab';
 import { WarehouseAuditTab } from './WarehouseAuditTab';
 
-type TabKey = 'audit' | 'recipes' | 'bom';
+type TabKey = 'audit' | 'recipes' | 'bom' | 'chat';
 
 function getTodayIso(): string {
   return new Date().toISOString().slice(0, 10);
@@ -277,6 +280,19 @@ export function FreshFlowWorkspace() {
             <Calculator className="h-4 w-4" />
             Kalkulasi Kebutuhan (BOM)
           </button>
+
+          <button
+            type="button"
+            onClick={() => setActiveTab('chat')}
+            className={`inline-flex items-center gap-2 rounded-lg px-4 py-2 text-sm font-medium transition ${
+              activeTab === 'chat'
+                ? 'bg-emerald-600 text-white shadow-xs'
+                : 'bg-white text-slate-600 hover:bg-slate-100'
+            }`}
+          >
+            <MessageSquare className="h-4 w-4" />
+            Live Chat Client
+          </button>
         </div>
 
         {/* Tab Content */}
@@ -308,7 +324,13 @@ export function FreshFlowWorkspace() {
             referenceDate={referenceDate}
           />
         )}
+
+        {activeTab === 'chat' && (
+          <LiveChatTab supabaseConfigured={supabaseConfigured} />
+        )}
       </main>
+
+      <ClientChatWidget supabaseConfigured={supabaseConfigured} />
     </div>
   );
 }
