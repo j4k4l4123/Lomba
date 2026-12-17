@@ -107,3 +107,96 @@ export interface BomCalculationResult {
   totalPortionsPlanned: number;
   items: BomIngredientBreakdown[];
 }
+
+export type ReturnItemCategory = 'bahan' | 'barang' | 'alat';
+
+export type ReturnReason =
+  | 'rusak'
+  | 'kedaluwarsa'
+  | 'hampir_basi'
+  | 'tidak_sesuai'
+  | 'kelebihan_kirim'
+  | 'cacat_produksi'
+  | 'lainnya';
+
+export type SupplierReturnStatus =
+  | 'draft'
+  | 'diajukan'
+  | 'disetujui'
+  | 'dikirim'
+  | 'selesai'
+  | 'ditolak';
+
+export type ReturnResolutionType =
+  | 'penggantian_barang'
+  | 'potong_tagihan'
+  | 'refund_dana';
+
+export interface Supplier {
+  id: string;
+  name: string;
+  contact_name?: string | null;
+  phone?: string | null;
+  email?: string | null;
+  address?: string | null;
+  notes?: string | null;
+  created_at?: string;
+  updated_at?: string;
+}
+
+export interface SupplierReturnItem {
+  id: string;
+  return_id: string;
+  item_category: ReturnItemCategory;
+  ingredient_id?: string | null;
+  inventory_batch_id?: string | null;
+  item_name: string;
+  unit: string;
+  quantity: number;
+  unit_price: number;
+  reason: ReturnReason;
+  condition_notes?: string | null;
+  deducted_from_batch: boolean;
+  created_at?: string;
+}
+
+export interface SupplierReturn {
+  id: string;
+  return_number: string;
+  supplier_id: string;
+  return_date: string;
+  status: SupplierReturnStatus;
+  resolution_type: ReturnResolutionType;
+  notes?: string | null;
+  created_at?: string;
+  updated_at?: string;
+}
+
+export interface SupplierReturnWithDetails extends SupplierReturn {
+  supplier?: Supplier;
+  items: SupplierReturnItem[];
+  totalEstimatedValue: number;
+  totalItemsCount: number;
+}
+
+export interface ReturnCandidateBatch {
+  batchId: string;
+  ingredientId: string;
+  ingredientName: string;
+  unit: string;
+  quantity: number;
+  expiresAt: string;
+  daysUntilExpiry: number;
+  storageLocation: string;
+  batchStatus: 'expired' | 'expiring_soon';
+  suggestedReason: ReturnReason;
+}
+
+export interface SupplierReturnSummary {
+  totalReturns: number;
+  activeReturnsCount: number;
+  completedReturnsCount: number;
+  totalEstimatedClaimValue: number;
+  categoryCounts: Record<ReturnItemCategory, number>;
+}
+

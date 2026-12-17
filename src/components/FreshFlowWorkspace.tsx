@@ -6,6 +6,7 @@ import {
   Database,
   Leaf,
   RefreshCw,
+  RotateCcw,
   Warehouse,
 } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
@@ -14,12 +15,38 @@ import type {
   InventoryAuditItem,
   InventoryAuditSummary,
   MenuWithRecipe,
+  Supplier,
+  SupplierReturnSummary,
+  SupplierReturnWithDetails,
 } from '@/lib/domain/types';
 import { BomCalculatorTab } from './BomCalculatorTab';
 import { RecipesTab } from './RecipesTab';
+import { SupplierReturnsTab } from './SupplierReturnsTab';
 import { WarehouseAuditTab } from './WarehouseAuditTab';
 
-type TabKey = 'audit' | 'recipes' | 'bom';
+type TabKey = 'audit' | 'recipes' | 'bom' | 'returns';
+
+const EMPTY_RETURN_SUMMARY: SupplierReturnSummary = {
+  totalReturns: 0,
+  activeReturnsCount: 0,
+  completedReturnsCount: 0,
+  totalEstimatedClaimValue: 0,
+  categoryCounts: {
+    bahan: 0,
+    barang: 0,
+    alat: 0,
+  },
+};
+
+function isMissingTableError(message?: string | null): boolean {
+  if (!message) return false;
+  const lower = message.toLowerCase();
+  return (
+    lower.includes('does not exist') ||
+    lower.includes('could not find the table') ||
+    lower.includes('schema cache')
+  );
+}
 
 function getTodayIso(): string {
   return new Date().toISOString().slice(0, 10);
@@ -43,6 +70,13 @@ export function FreshFlowWorkspace() {
     criticalIngredientsCount: 0,
   });
   const [menus, setMenus] = useState<MenuWithRecipe[]>([]);
+  const [suppliers, setSuppliers] = useState<Supplier[]>([]);
+  const [returns, setReturns] = useState<SupplierReturnWithDetails[]>([]);
+  const [returnSummary, setReturnSummary] = useState<SupplierReturnSummary>(
+    EMPTY_RETURN_SUMMARY,
+  );
+  const [returnMigrationMissing, setReturnMigrationMissing] =
+    useState<boolean>(false);
 
   const fetchWorkspaceData = useCallback(async (dateToAudit: string) => {
     const statusRes = await fetch('/api/status');
@@ -63,19 +97,27 @@ export function FreshFlowWorkspace() {
           criticalIngredientsCount: 0,
         },
         menus: [] as MenuWithRecipe[],
+        suppliers: [] as Supplier[],
+        returns: [] as SupplierReturnWithDetails[],
+        returnSummary: EMPTY_RETURN_SUMMARY,
+        returnMigrationMissing: false,
       };
     }
 
-    const [ingRes, auditRes, menuRes] = await Promise.all([
+    const [ingRes, auditRes, menuRes, supRes, retRes] = await Promise.all([
       fetch('/api/ingredients'),
       fetch(`/api/inventory/audit?date=${encodeURIComponent(dateToAudit)}`),
       fetch('/api/menus'),
+      fetch('/api/suppliers'),
+      fetch('/api/returns'),
     ]);
 
-    const [ingJson, auditJson, menuJson] = await Promise.all([
+    const [ingJson, auditJson, menuJson, supJson, retJson] = await Promise.all([
       ingRes.json(),
       auditRes.json(),
       menuRes.json(),
+      supRes.json(),
+      retRes.json(),
     ]);
 
     if (!ingRes.ok || !ingJson.success) {
@@ -88,12 +130,31 @@ export function FreshFlowWorkspace() {
       throw new Error(menuJson.error ?? 'Gagal memuat data menu.');
     }
 
+    const supMissing = !supRes.ok && isMissingTableError(supJson?.error);
+    const retMissing = !retRes.ok && isMissingTableError(retJson?.error);
+    const migrationMissing = supMissing || retMissing;
+
+    if (!supMissing && (!supRes.ok || !supJson.success)) {
+      throw new Error(supJson.error ?? 'Gagal memuat data supplier.');
+    }
+    if (!retMissing && (!retRes.ok || !retJson.success)) {
+      throw new Error(retJson.error ?? 'Gagal memuat data retur supplier.');
+    }
+
     return {
       isConfigured: true,
       ingredients: ingJson.data as Ingredient[],
       auditItems: auditJson.data.items as InventoryAuditItem[],
       summary: auditJson.data.summary as InventoryAuditSummary,
       menus: menuJson.data as MenuWithRecipe[],
+      suppliers: migrationMissing ? [] : (supJson.data as Supplier[]),
+      returns: migrationMissing
+        ? []
+        : (retJson.data.items as SupplierReturnWithDetails[]),
+      returnSummary: migrationMissing
+        ? EMPTY_RETURN_SUMMARY
+        : (retJson.data.summary as SupplierReturnSummary),
+      returnMigrationMissing: migrationMissing,
     };
   }, []);
 
@@ -108,6 +169,10 @@ export function FreshFlowWorkspace() {
       setAuditItems(next.auditItems);
       setSummary(next.summary);
       setMenus(next.menus);
+      setSuppliers(next.suppliers);
+      setReturns(next.returns);
+      setReturnSummary(next.returnSummary);
+      setReturnMigrationMissing(next.returnMigrationMissing);
     } catch (err) {
       setLoadError(
         err instanceof Error
@@ -134,6 +199,10 @@ export function FreshFlowWorkspace() {
         setAuditItems(next.auditItems);
         setSummary(next.summary);
         setMenus(next.menus);
+        setSuppliers(next.suppliers);
+        setReturns(next.returns);
+        setReturnSummary(next.returnSummary);
+        setReturnMigrationMissing(next.returnMigrationMissing);
         setLoadError(null);
       })
       .catch((err) => {
@@ -169,8 +238,8 @@ export function FreshFlowWorkspace() {
                 FreshFlow AI
               </h1>
               <p className="text-xs text-slate-500">
-                Fitur 1: Audit Gudang &amp; Kalkulasi Resep (BOM) • PostgreSQL
-                (Supabase)
+                Audit Gudang, Kalkulasi Resep (BOM) &amp; Retur Supplier •
+                PostgreSQL (Supabase)
               </p>
             </div>
           </div>
@@ -221,7 +290,9 @@ export function FreshFlowWorkspace() {
               <li>
                 Jalankan SQL dari{' '}
                 <code>supabase/migrations/001_audit_gudang_dan_resep.sql</code>{' '}
-                di <strong>Supabase SQL Editor</strong>.
+                dan{' '}
+                <code>supabase/migrations/002_retur_bahan_baku.sql</code> di{' '}
+                <strong>Supabase SQL Editor</strong>.
               </li>
               <li>
                 Restart server (<code>npm run dev</code>) atau klik tombol{' '}
@@ -277,6 +348,30 @@ export function FreshFlowWorkspace() {
             <Calculator className="h-4 w-4" />
             Kalkulasi Kebutuhan (BOM)
           </button>
+
+          <button
+            type="button"
+            onClick={() => setActiveTab('returns')}
+            className={`inline-flex items-center gap-2 rounded-lg px-4 py-2 text-sm font-medium transition ${
+              activeTab === 'returns'
+                ? 'bg-emerald-600 text-white shadow-xs'
+                : 'bg-white text-slate-600 hover:bg-slate-100'
+            }`}
+          >
+            <RotateCcw className="h-4 w-4" />
+            Retur Supplier
+            {returnSummary.activeReturnsCount > 0 && (
+              <span
+                className={`rounded-full px-1.5 py-0.5 text-[10px] font-semibold ${
+                  activeTab === 'returns'
+                    ? 'bg-white/20 text-white'
+                    : 'bg-amber-100 text-amber-800'
+                }`}
+              >
+                {returnSummary.activeReturnsCount}
+              </span>
+            )}
+          </button>
         </div>
 
         {/* Tab Content */}
@@ -306,6 +401,20 @@ export function FreshFlowWorkspace() {
             supabaseConfigured={supabaseConfigured}
             menus={menus}
             referenceDate={referenceDate}
+          />
+        )}
+
+        {activeTab === 'returns' && (
+          <SupplierReturnsTab
+            supabaseConfigured={supabaseConfigured}
+            migrationMissing={returnMigrationMissing}
+            suppliers={suppliers}
+            returns={returns}
+            returnSummary={returnSummary}
+            ingredients={ingredients}
+            auditItems={auditItems}
+            referenceDate={referenceDate}
+            onRefresh={loadWorkspaceData}
           />
         )}
       </main>

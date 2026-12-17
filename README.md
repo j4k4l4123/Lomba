@@ -1,6 +1,6 @@
-# FreshFlow AI — Fitur 1: Audit Gudang & Kalkulasi Resep (BOM)
+# FreshFlow AI — Audit Gudang, Kalkulasi Resep (BOM) & Retur Supplier
 
-Implementasi awal dari proposal **FreshFlow AI** menggunakan **Next.js (App Router + TypeScript + Tailwind CSS)**, **PostgreSQL (Supabase)**, dan siap di-deploy ke **Vercel**.
+Implementasi **FreshFlow AI** menggunakan **Next.js (App Router + TypeScript + Tailwind CSS)**, **PostgreSQL (Supabase)**, dan siap di-deploy ke **Vercel**.
 
 > Aplikasi ini dibuat **tanpa data dummy / seed data** terlebih dahulu sehingga seluruh tabel mulai dalam keadaan kosong dan terisi murni dari input pengguna.
 
@@ -13,11 +13,17 @@ Implementasi awal dari proposal **FreshFlow AI** menggunakan **Next.js (App Rout
    - Pengaturan daftar menu beserta takaran gramasi/satuan bahan baku per 1 porsi.
 3. **Kalkulasi Kebutuhan Belanja Bersih (`calculate_bom_needs`)**
    - Menghitung total kebutuhan bahan baku dari rencana/prediksi porsi per menu, lalu menguranginya dengan **stok layak pakai** di gudang (mengabaikan batch kedaluwarsa).
+4. **Retur Barang, Bahan & Alat ke Supplier (`suppliers`, `supplier_returns`, `supplier_return_items`)**
+   - Manajemen Master Supplier (nama, PIC, telepon/WA, email, alamat).
+   - Pengajuan retur multi-item untuk kategori **Bahan Baku**, **Barang / Kemasan**, dan **Alat / Peralatan** dengan alasan & resolusi klaim (tukar barang, potong tagihan, atau refund).
+   - **Asisten Retur Otomatis**: mendeteksi batch bahan kedaluwarsa / hampir basi dari Audit Gudang dan opsi pengurangan stok batch otomatis saat retur diajukan.
+   - Pelacakan status retur (`Draft` → `Diajukan` → `Disetujui` → `Dikirim` → `Selesai` / `Ditolak`), generator draf pesan WhatsApp/Email siap salin, dan cetak Berita Acara / Nota Retur.
 
 ## Setup Database Supabase (PostgreSQL)
 1. Buat project baru di [Supabase](https://supabase.com).
-2. Buka **SQL Editor** di dashboard Supabase, lalu jalankan seluruh isi file:
-   `supabase/migrations/001_audit_gudang_dan_resep.sql`
+2. Buka **SQL Editor** di dashboard Supabase, lalu jalankan isi file migrasi secara berurutan:
+   - `supabase/migrations/001_audit_gudang_dan_resep.sql`
+   - `supabase/migrations/002_retur_bahan_baku.sql`
 3. Salin `.env.example` menjadi `.env.local`:
    ```bash
    cp .env.example .env.local
