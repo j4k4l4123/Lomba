@@ -1,0 +1,1618 @@
+'use client';
+
+import {
+  AlertCircle,
+  ArrowRight,
+  Building2,
+  Check,
+  ClipboardCopy,
+  FileText,
+  MessageSquareText,
+  PackageCheck,
+  Plus,
+  Printer,
+  RotateCcw,
+  Search,
+  Trash2,
+  Truck,
+  Wrench,
+  X,
+} from 'lucide-react';
+import { useMemo, useState } from 'react';
+import {
+  buildSupplierReturnMessage,
+  extractReturnCandidateBatches,
+  formatRupiah,
+  getNextReturnStatuses,
+  RETURN_CATEGORY_LABELS,
+  RETURN_REASON_LABELS,
+  RETURN_RESOLUTION_LABELS,
+  RETURN_STATUS_LABELS,
+} from '@/lib/domain/supplier-returns';
+import type {
+  Ingredient,
+  InventoryAuditItem,
+  ReturnCandidateBatch,
+  ReturnItemCategory,
+  ReturnReason,
+  ReturnResolutionType,
+  Supplier,
+  SupplierReturnStatus,
+  SupplierReturnSummary,
+  SupplierReturnWithDetails,
+} from '@/lib/domain/types';
+
+interface SupplierReturnsTabProps {
+  supabaseConfigured: boolean;
+  migrationMissing: boolean;
+  suppliers: Supplier[];
+  returns: SupplierReturnWithDetails[];
+  returnSummary: SupplierReturnSummary;
+  ingredients: Ingredient[];
+  auditItems: InventoryAuditItem[];
+  referenceDate: string;
+  onRefresh: () => Promise<void>;
+}
+
+interface ReturnDraftItem {
+  localId: string;
+  item_category: ReturnItemCategory;
+  ingredient_id: string;
+  inventory_batch_id: string;
+  item_name: string;
+  unit: string;
+  quantity: string;
+  unit_price: string;
+  reason: ReturnReason;
+  condition_notes: string;
+  deduct_from_batch: boolean;
+}
+
+const STATUS_BADGE: Record<
+  SupplierReturnStatus,
+  { label: string; className: string }
+> = {
+  draft: {
+    label: 'Draft',
+    className: 'bg-slate-100 text-slate-700 ring-slate-300',
+  },
+  diajukan: {
+    label: 'Diajukan',
+    className: 'bg-amber-50 text-amber-700 ring-amber-200',
+  },
+  disetujui: {
+    label: 'Disetujui',
+    className: 'bg-sky-50 text-sky-700 ring-sky-200',
+  },
+  dikirim: {
+    label: 'Dikirim',
+    className: 'bg-indigo-50 text-indigo-700 ring-indigo-200',
+  },
+  selesai: {
+    label: 'Selesai',
+    className: 'bg-emerald-50 text-emerald-700 ring-emerald-200',
+  },
+  ditolak: {
+    label: 'Ditolak',
+    className: 'bg-rose-50 text-rose-700 ring-rose-200',
+  },
+};
+
+const CATEGORY_BADGE: Record<ReturnItemCategory, string> = {
+  bahan: 'bg-emerald-50 text-emerald-700 ring-emerald-200',
+  barang: 'bg-sky-50 text-sky-700 ring-sky-200',
+  alat: 'bg-violet-50 text-violet-700 ring-violet-200',
+};
+
+let draftItemSequence = 1;
+
+function createEmptyDraftItem(
+  overrides: Partial<ReturnDraftItem> = {},
+): ReturnDraftItem {
+  return {
+    localId: `draft-${draftItemSequence++}`,
+    item_category: 'bahan',
+    ingredient_id: '',
+    inventory_batch_id: '',
+    item_name: '',
+    unit: 'kg',
+    quantity: '',
+    unit_price: '0',
+    reason: 'rusak',
+    condition_notes: '',
+    deduct_from_batch: false,
+    ...overrides,
+  };
+}
+
+function getDefaultUnitForCategory(category: ReturnItemCategory): string {
+  if (category === 'alat') return 'unit';
+  if (category === 'barang') return 'pcs';
+  return 'kg';
+}
+
+function normalizeWhatsAppPhone(phone?: string | null): string | null {
+  if (!phone) return null;
+  const digits = phone.replace(/\D/g, '');
+  if (!digits) return null;
+  if (digits.startsWith('0')) return `62${digits.slice(1)}`;
+  return digits;
+}
+
+export function SupplierReturnsTab({
+  supabaseConfigured,
+  migrationMissing,
+  suppliers,
+  returns,
+  returnSummary,
+  ingredients,
+  auditItems,
+  referenceDate,
+  onRefresh,
+}: SupplierReturnsTabProps) {
+  // Form Supplier
+  const [supName, setSupName] = useState('');
+  const [supContact, setSupContact] = useState('');
+  const [supPhone, setSupPhone] = useState('');
+  const [supEmail, setSupEmail] = useState('');
+  const [supAddress, setSupAddress] = useState('');
+  const [supSubmitting, setSupSubmitting] = useState(false);
+
+  // Form Retur
+  const [retSupplierId, setRetSupplierId] = useState('');
+  const [retDate, setRetDate] = useState(referenceDate);
+  const [retResolution, setRetResolution] =
+    useState<ReturnResolutionType>('penggantian_barang');
+  const [retStatus, setRetStatus] = useState<'draft' | 'diajukan'>('diajukan');
+  const [retNotes, setRetNotes] = useState('');
+  const [draftItems, setDraftItems] = useState<ReturnDraftItem[]>(() => [
+    createEmptyDraftItem(),
+  ]);
+  const [retSubmitting, setRetSubmitting] = useState(false);
+
+  // Filter & Preview Modal
+  const [filterStatus, setFilterStatus] = useState<
+    SupplierReturnStatus | 'all'
+  >('all');
+  const [filterCategory, setFilterCategory] = useState<
+    ReturnItemCategory | 'all'
+  >('all');
+  const [searchQuery, setSearchQuery] = useState('');
+  const [previewReturn, setPreviewReturn] =
+    useState<SupplierReturnWithDetails | null>(null);
+  const [copiedId, setCopiedId] = useState<string | null>(null);
+
+  const [feedback, setFeedback] = useState<{
+    type: 'error' | 'success';
+    message: string;
+  } | null>(null);
+
+  const activeSupplierId =
+    retSupplierId && suppliers.some((s) => s.id === retSupplierId)
+      ? retSupplierId
+      : (suppliers[0]?.id ?? '');
+
+  const effectiveReturnDate = retDate || referenceDate;
+
+  const candidateBatches = useMemo(
+    () => extractReturnCandidateBatches(auditItems),
+    [auditItems],
+  );
+
+  const batchesByIngredient = useMemo(() => {
+    const map = new Map<string, InventoryAuditItem['batches']>();
+    for (const item of auditItems) {
+      map.set(item.ingredient.id, item.batches);
+    }
+    return map;
+  }, [auditItems]);
+
+  const draftEstimatedTotal = useMemo(() => {
+    return draftItems.reduce((sum, item) => {
+      const qty = Number(item.quantity) || 0;
+      const price = Number(item.unit_price) || 0;
+      return sum + qty * price;
+    }, 0);
+  }, [draftItems]);
+
+  const filteredReturns = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return returns.filter((ret) => {
+      if (filterStatus !== 'all' && ret.status !== filterStatus) return false;
+      if (
+        filterCategory !== 'all' &&
+        !ret.items.some((item) => item.item_category === filterCategory)
+      ) {
+        return false;
+      }
+      if (!q) return true;
+      const haystack = [
+        ret.return_number,
+        ret.supplier?.name ?? '',
+        ret.notes ?? '',
+        ...ret.items.map((i) => i.item_name),
+      ]
+        .join(' ')
+        .toLowerCase();
+      return haystack.includes(q);
+    });
+  }, [returns, filterStatus, filterCategory, searchQuery]);
+
+  async function handleCreateSupplier(e: React.FormEvent) {
+    e.preventDefault();
+    setFeedback(null);
+    setSupSubmitting(true);
+
+    try {
+      const res = await fetch('/api/suppliers', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          name: supName,
+          contact_name: supContact || null,
+          phone: supPhone || null,
+          email: supEmail || null,
+          address: supAddress || null,
+        }),
+      });
+      const json = await res.json();
+      if (!res.ok || !json.success) {
+        setFeedback({
+          type: 'error',
+          message: json.error ?? 'Gagal menambahkan supplier.',
+        });
+        return;
+      }
+
+      setSupName('');
+      setSupContact('');
+      setSupPhone('');
+      setSupEmail('');
+      setSupAddress('');
+      if (json.data?.id) {
+        setRetSupplierId(json.data.id);
+      }
+      setFeedback({
+        type: 'success',
+        message: 'Master supplier berhasil ditambahkan.',
+      });
+      await onRefresh();
+    } catch {
+      setFeedback({
+        type: 'error',
+        message: 'Terjadi kesalahan jaringan saat menambah supplier.',
+      });
+    } finally {
+      setSupSubmitting(false);
+    }
+  }
+
+  async function handleDeleteSupplier(id: string) {
+    setFeedback(null);
+    const res = await fetch(`/api/suppliers/${id}`, { method: 'DELETE' });
+    const json = await res.json();
+    if (!res.ok || !json.success) {
+      setFeedback({
+        type: 'error',
+        message: json.error ?? 'Gagal menghapus supplier.',
+      });
+      return;
+    }
+    setFeedback({
+      type: 'success',
+      message: 'Supplier berhasil dihapus.',
+    });
+    await onRefresh();
+  }
+
+  function updateDraftItem(
+    localId: string,
+    patch: Partial<ReturnDraftItem>,
+  ) {
+    setDraftItems((prev) =>
+      prev.map((item) =>
+        item.localId === localId ? { ...item, ...patch } : item,
+      ),
+    );
+  }
+
+  function handleAddCandidateBatch(candidate: ReturnCandidateBatch) {
+    const alreadyAdded = draftItems.some(
+      (item) => item.inventory_batch_id === candidate.batchId,
+    );
+    if (alreadyAdded) {
+      setFeedback({
+        type: 'error',
+        message: `Batch ${candidate.ingredientName} (${candidate.expiresAt}) sudah ada di draf retur.`,
+      });
+      return;
+    }
+
+    const newItem = createEmptyDraftItem({
+      item_category: 'bahan',
+      ingredient_id: candidate.ingredientId,
+      inventory_batch_id: candidate.batchId,
+      item_name: candidate.ingredientName,
+      unit: candidate.unit,
+      quantity: String(candidate.quantity),
+      reason: candidate.suggestedReason,
+      condition_notes: `Batch exp ${candidate.expiresAt} (${candidate.storageLocation})`,
+      deduct_from_batch: true,
+    });
+
+    setDraftItems((prev) => {
+      const hasOnlyBlankRow =
+        prev.length === 1 && !prev[0].item_name.trim() && !prev[0].quantity;
+      return hasOnlyBlankRow ? [newItem] : [...prev, newItem];
+    });
+
+    setFeedback({
+      type: 'success',
+      message: `${candidate.ingredientName} (${candidate.quantity} ${candidate.unit}) ditambahkan ke form retur.`,
+    });
+  }
+
+  async function handleCreateReturn(e: React.FormEvent) {
+    e.preventDefault();
+    if (!activeSupplierId) {
+      setFeedback({
+        type: 'error',
+        message: 'Tambahkan dan pilih supplier terlebih dahulu.',
+      });
+      return;
+    }
+
+    setFeedback(null);
+    setRetSubmitting(true);
+
+    try {
+      const res = await fetch('/api/returns', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          supplier_id: activeSupplierId,
+          return_date: effectiveReturnDate,
+          status: retStatus,
+          resolution_type: retResolution,
+          notes: retNotes || null,
+          items: draftItems.map((item) => ({
+            item_category: item.item_category,
+            ingredient_id: item.ingredient_id || null,
+            inventory_batch_id: item.inventory_batch_id || null,
+            item_name: item.item_name,
+            unit: item.unit,
+            quantity: Number(item.quantity),
+            unit_price: Number(item.unit_price) || 0,
+            reason: item.reason,
+            condition_notes: item.condition_notes || null,
+            deduct_from_batch: Boolean(
+              item.inventory_batch_id && item.deduct_from_batch,
+            ),
+          })),
+        }),
+      });
+      const json = await res.json();
+      if (!res.ok || !json.success) {
+        setFeedback({
+          type: 'error',
+          message: json.error ?? 'Gagal menyimpan pengajuan retur.',
+        });
+        return;
+      }
+
+      setRetNotes('');
+      setDraftItems([createEmptyDraftItem()]);
+      setFeedback({
+        type: 'success',
+        message: `Dokumen retur ${json.data?.return_number ?? ''} berhasil dibuat.`,
+      });
+      await onRefresh();
+    } catch {
+      setFeedback({
+        type: 'error',
+        message: 'Terjadi kesalahan jaringan saat membuat pengajuan retur.',
+      });
+    } finally {
+      setRetSubmitting(false);
+    }
+  }
+
+  async function handleUpdateStatus(
+    returnId: string,
+    nextStatus: SupplierReturnStatus,
+  ) {
+    setFeedback(null);
+    const res = await fetch(`/api/returns/${returnId}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ status: nextStatus }),
+    });
+    const json = await res.json();
+    if (!res.ok || !json.success) {
+      setFeedback({
+        type: 'error',
+        message: json.error ?? 'Gagal memperbarui status retur.',
+      });
+      return;
+    }
+    setFeedback({
+      type: 'success',
+      message: `Status retur diperbarui menjadi "${RETURN_STATUS_LABELS[nextStatus]}".`,
+    });
+    await onRefresh();
+  }
+
+  async function handleDeleteReturn(returnId: string) {
+    setFeedback(null);
+    const res = await fetch(`/api/returns/${returnId}`, { method: 'DELETE' });
+    const json = await res.json();
+    if (!res.ok || !json.success) {
+      setFeedback({
+        type: 'error',
+        message: json.error ?? 'Gagal menghapus dokumen retur.',
+      });
+      return;
+    }
+    await onRefresh();
+  }
+
+  async function handleCopyMessage(ret: SupplierReturnWithDetails) {
+    const message = buildSupplierReturnMessage(ret);
+    try {
+      await navigator.clipboard.writeText(message);
+      setCopiedId(ret.id);
+      setTimeout(() => setCopiedId(null), 2500);
+    } catch {
+      setPreviewReturn(ret);
+    }
+  }
+
+  return (
+    <div className="space-y-6">
+      {migrationMissing && supabaseConfigured && (
+        <div className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">
+          <h2 className="font-semibold">
+            Migrasi Database Fitur Retur Belum Dijalankan
+          </h2>
+          <p className="mt-1 text-xs text-amber-800">
+            Jalankan SQL dari{' '}
+            <code>supabase/migrations/002_retur_bahan_baku.sql</code> di{' '}
+            <strong>Supabase SQL Editor</strong>, lalu klik tombol{' '}
+            <strong>Refresh</strong> di kanan atas.
+          </p>
+        </div>
+      )}
+
+      {/* Summary Cards */}
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+        <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-xs">
+          <div className="flex items-center justify-between text-sm text-slate-500">
+            <span>Total Supplier</span>
+            <Building2 className="h-4 w-4 text-emerald-600" />
+          </div>
+          <p className="mt-2 text-2xl font-semibold text-slate-900">
+            {suppliers.length}
+          </p>
+        </div>
+
+        <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-xs">
+          <div className="flex items-center justify-between text-sm text-slate-500">
+            <span>Retur Sedang Diproses</span>
+            <Truck className="h-4 w-4 text-amber-500" />
+          </div>
+          <p className="mt-2 text-2xl font-semibold text-amber-600">
+            {returnSummary.activeReturnsCount}
+          </p>
+        </div>
+
+        <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-xs">
+          <div className="flex items-center justify-between text-sm text-slate-500">
+            <span>Retur Selesai</span>
+            <PackageCheck className="h-4 w-4 text-emerald-600" />
+          </div>
+          <p className="mt-2 text-2xl font-semibold text-emerald-700">
+            {returnSummary.completedReturnsCount}
+          </p>
+        </div>
+
+        <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-xs">
+          <div className="flex items-center justify-between text-sm text-slate-500">
+            <span>Estimasi Nilai Klaim</span>
+            <RotateCcw className="h-4 w-4 text-sky-600" />
+          </div>
+          <p className="mt-2 text-xl font-semibold text-slate-900">
+            {formatRupiah(returnSummary.totalEstimatedClaimValue)}
+          </p>
+          <p className="mt-1 text-[11px] text-slate-500">
+            Bahan: {returnSummary.categoryCounts.bahan} • Barang:{' '}
+            {returnSummary.categoryCounts.barang} • Alat:{' '}
+            {returnSummary.categoryCounts.alat}
+          </p>
+        </div>
+      </div>
+
+      {feedback && (
+        <div
+          className={`rounded-xl border px-4 py-3 text-sm ${
+            feedback.type === 'error'
+              ? 'border-rose-200 bg-rose-50 text-rose-800'
+              : 'border-emerald-200 bg-emerald-50 text-emerald-800'
+          }`}
+        >
+          {feedback.message}
+        </div>
+      )}
+
+      {/* Asisten Kandidat Retur dari Audit Gudang */}
+      {candidateBatches.length > 0 && (
+        <div className="rounded-xl border border-amber-200 bg-amber-50/70 p-5 shadow-xs space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <AlertCircle className="h-5 w-5 text-amber-600" />
+              <div>
+                <h2 className="text-sm font-semibold text-amber-950">
+                  Asisten Retur: {candidateBatches.length} Batch Bahan Gudang
+                  Perlu Ditindaklanjuti
+                </h2>
+                <p className="text-xs text-amber-800">
+                  Batch kedaluwarsa atau hampir basi dari Audit Gudang dapat
+                  langsung dimasukkan ke form retur di bawah.
+                </p>
+              </div>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 gap-2.5 md:grid-cols-2 lg:grid-cols-3">
+            {candidateBatches.map((candidate) => (
+              <div
+                key={candidate.batchId}
+                className="flex items-center justify-between gap-3 rounded-lg border border-amber-200 bg-white p-3 text-xs"
+              >
+                <div className="min-w-0">
+                  <p className="truncate font-semibold text-slate-900">
+                    {candidate.ingredientName}
+                  </p>
+                  <p className="text-slate-600">
+                    {candidate.quantity} {candidate.unit} •{' '}
+                    {candidate.storageLocation}
+                  </p>
+                  <p
+                    className={`mt-0.5 font-medium ${
+                      candidate.batchStatus === 'expired'
+                        ? 'text-rose-600'
+                        : 'text-amber-700'
+                    }`}
+                  >
+                    {candidate.batchStatus === 'expired'
+                      ? `Kedaluwarsa (${candidate.expiresAt})`
+                      : `Hampir basi (${candidate.expiresAt})`}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => handleAddCandidateBatch(candidate)}
+                  className="shrink-0 rounded-lg bg-amber-600 px-2.5 py-1.5 text-[11px] font-medium text-white hover:bg-amber-700"
+                >
+                  + Retur
+                </button>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {/* Grid Master Supplier & Form Pengajuan Retur */}
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
+        {/* Form 1: Master Supplier */}
+        <div className="lg:col-span-5 space-y-4">
+          <form
+            onSubmit={handleCreateSupplier}
+            className="rounded-xl border border-slate-200 bg-white p-5 shadow-xs space-y-4"
+          >
+            <div>
+              <h2 className="text-base font-semibold text-slate-900">
+                1. Data Master Supplier
+              </h2>
+              <p className="text-xs text-slate-500">
+                Simpan kontak supplier bahan baku, kemasan barang, atau
+                peralatan agar pengajuan retur lebih cepat.
+              </p>
+            </div>
+
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <div className="sm:col-span-2">
+                <label className="mb-1 block text-xs font-medium text-slate-700">
+                  Nama Supplier / Vendor *
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={supName}
+                  onChange={(e) => setSupName(e.target.value)}
+                  placeholder="Contoh: PT Segar Makmur / Toko Alat Dapur Jaya"
+                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-emerald-500 focus:outline-none"
+                />
+              </div>
+
+              <div>
+                <label className="mb-1 block text-xs font-medium text-slate-700">
+                  Nama PIC / Sales
+                </label>
+                <input
+                  type="text"
+                  value={supContact}
+                  onChange={(e) => setSupContact(e.target.value)}
+                  placeholder="Contoh: Pak Budi"
+                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-emerald-500 focus:outline-none"
+                />
+              </div>
+
+              <div>
+                <label className="mb-1 block text-xs font-medium text-slate-700">
+                  No. Telepon / WhatsApp
+                </label>
+                <input
+                  type="text"
+                  value={supPhone}
+                  onChange={(e) => setSupPhone(e.target.value)}
+                  placeholder="0812xxxxxxxx"
+                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-emerald-500 focus:outline-none"
+                />
+              </div>
+
+              <div className="sm:col-span-2">
+                <label className="mb-1 block text-xs font-medium text-slate-700">
+                  Email (Opsional)
+                </label>
+                <input
+                  type="email"
+                  value={supEmail}
+                  onChange={(e) => setSupEmail(e.target.value)}
+                  placeholder="retur@supplier.co.id"
+                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-emerald-500 focus:outline-none"
+                />
+              </div>
+
+              <div className="sm:col-span-2">
+                <label className="mb-1 block text-xs font-medium text-slate-700">
+                  Alamat Gudang / Toko Supplier (Opsional)
+                </label>
+                <input
+                  type="text"
+                  value={supAddress}
+                  onChange={(e) => setSupAddress(e.target.value)}
+                  placeholder="Jl. Raya Pasar Induk No. 12"
+                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-emerald-500 focus:outline-none"
+                />
+              </div>
+            </div>
+
+            <button
+              type="submit"
+              disabled={!supabaseConfigured || migrationMissing || supSubmitting}
+              className="inline-flex w-full items-center justify-center gap-2 rounded-lg bg-slate-900 px-4 py-2 text-sm font-medium text-white hover:bg-slate-800 disabled:opacity-50"
+            >
+              <Plus className="h-4 w-4" />
+              {supSubmitting ? 'Menyimpan...' : 'Tambah Supplier'}
+            </button>
+          </form>
+
+          {/* Daftar Supplier */}
+          <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-xs space-y-3">
+            <h3 className="text-xs font-semibold uppercase tracking-wide text-slate-500">
+              Supplier Terdaftar ({suppliers.length})
+            </h3>
+            {suppliers.length === 0 ? (
+              <p className="text-xs text-slate-500">
+                Belum ada supplier terdaftar.
+              </p>
+            ) : (
+              <ul className="divide-y divide-slate-100 max-h-64 overflow-y-auto">
+                {suppliers.map((sup) => (
+                  <li
+                    key={sup.id}
+                    className="flex items-start justify-between gap-2 py-2.5 text-xs"
+                  >
+                    <div className="min-w-0">
+                      <p className="font-semibold text-slate-900">{sup.name}</p>
+                      <p className="text-slate-500">
+                        {[sup.contact_name, sup.phone, sup.email]
+                          .filter(Boolean)
+                          .join(' • ') || 'Tanpa kontak'}
+                      </p>
+                      {sup.address && (
+                        <p className="text-[11px] text-slate-400">
+                          {sup.address}
+                        </p>
+                      )}
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => handleDeleteSupplier(sup.id)}
+                      title="Hapus supplier"
+                      className="rounded-md p-1 text-slate-400 hover:bg-rose-50 hover:text-rose-600"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+        </div>
+
+        {/* Form 2: Pengajuan Retur Barang, Bahan & Alat */}
+        <form
+          onSubmit={handleCreateReturn}
+          className="lg:col-span-7 rounded-xl border border-slate-200 bg-white p-5 shadow-xs space-y-4"
+        >
+          <div className="flex flex-wrap items-start justify-between gap-2">
+            <div>
+              <h2 className="text-base font-semibold text-slate-900">
+                2. Buat Pengajuan Retur ke Supplier
+              </h2>
+              <p className="text-xs text-slate-500">
+                Catat retur untuk kategori <strong>Bahan Baku</strong>,{' '}
+                <strong>Barang / Kemasan</strong>, maupun{' '}
+                <strong>Alat / Peralatan</strong>.
+              </p>
+            </div>
+            <div className="rounded-lg bg-slate-50 px-3 py-1.5 text-right">
+              <p className="text-[11px] text-slate-500">Estimasi Klaim</p>
+              <p className="text-sm font-semibold text-slate-900">
+                {formatRupiah(draftEstimatedTotal)}
+              </p>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <div>
+              <label className="mb-1 block text-xs font-medium text-slate-700">
+                Supplier Tujuan *
+              </label>
+              <select
+                value={activeSupplierId}
+                onChange={(e) => setRetSupplierId(e.target.value)}
+                disabled={suppliers.length === 0}
+                className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm focus:border-emerald-500 focus:outline-none disabled:bg-slate-100"
+              >
+                {suppliers.length === 0 ? (
+                  <option value="">Tambahkan supplier dahulu</option>
+                ) : (
+                  suppliers.map((sup) => (
+                    <option key={sup.id} value={sup.id}>
+                      {sup.name}
+                    </option>
+                  ))
+                )}
+              </select>
+            </div>
+
+            <div>
+              <label className="mb-1 block text-xs font-medium text-slate-700">
+                Tanggal Retur *
+              </label>
+              <input
+                type="date"
+                required
+                value={effectiveReturnDate}
+                onChange={(e) => setRetDate(e.target.value)}
+                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-emerald-500 focus:outline-none"
+              />
+            </div>
+
+            <div>
+              <label className="mb-1 block text-xs font-medium text-slate-700">
+                Resolusi yang Diharapkan
+              </label>
+              <select
+                value={retResolution}
+                onChange={(e) =>
+                  setRetResolution(e.target.value as ReturnResolutionType)
+                }
+                className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm focus:border-emerald-500 focus:outline-none"
+              >
+                {(
+                  Object.keys(RETURN_RESOLUTION_LABELS) as ReturnResolutionType[]
+                ).map((key) => (
+                  <option key={key} value={key}>
+                    {RETURN_RESOLUTION_LABELS[key]}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div>
+              <label className="mb-1 block text-xs font-medium text-slate-700">
+                Status Awal Dokumen
+              </label>
+              <select
+                value={retStatus}
+                onChange={(e) =>
+                  setRetStatus(e.target.value as 'draft' | 'diajukan')
+                }
+                className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm focus:border-emerald-500 focus:outline-none"
+              >
+                <option value="diajukan">Langsung Diajukan ke Supplier</option>
+                <option value="draft">Simpan sebagai Draft</option>
+              </select>
+            </div>
+          </div>
+
+          {/* Daftar Item Retur */}
+          <div className="space-y-3">
+            <div className="flex items-center justify-between">
+              <h3 className="text-xs font-semibold uppercase tracking-wide text-slate-600">
+                Item yang Diretur ({draftItems.length})
+              </h3>
+              <button
+                type="button"
+                onClick={() =>
+                  setDraftItems((prev) => [...prev, createEmptyDraftItem()])
+                }
+                className="inline-flex items-center gap-1 rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 py-1 text-xs font-medium text-emerald-700 hover:bg-emerald-100"
+              >
+                <Plus className="h-3.5 w-3.5" />
+                Tambah Baris Item
+              </button>
+            </div>
+
+            <div className="space-y-3">
+              {draftItems.map((item, idx) => {
+                const matchingBatches = item.ingredient_id
+                  ? (batchesByIngredient.get(item.ingredient_id) ?? [])
+                  : [];
+
+                return (
+                  <div
+                    key={item.localId}
+                    className="rounded-lg border border-slate-200 bg-slate-50/70 p-3.5 space-y-3"
+                  >
+                    <div className="flex items-center justify-between">
+                      <span className="text-xs font-semibold text-slate-700">
+                        Item #{idx + 1}
+                      </span>
+                      {draftItems.length > 1 && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setDraftItems((prev) =>
+                              prev.filter((r) => r.localId !== item.localId),
+                            )
+                          }
+                          className="text-xs text-rose-600 hover:underline"
+                        >
+                          Hapus baris
+                        </button>
+                      )}
+                    </div>
+
+                    <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-12">
+                      {/* Kategori */}
+                      <div className="sm:col-span-4">
+                        <label className="mb-1 block text-[11px] font-medium text-slate-600">
+                          Kategori *
+                        </label>
+                        <select
+                          value={item.item_category}
+                          onChange={(e) => {
+                            const nextCat = e.target.value as ReturnItemCategory;
+                            const isDefaultUnit =
+                              item.unit ===
+                              getDefaultUnitForCategory(item.item_category);
+                            updateDraftItem(item.localId, {
+                              item_category: nextCat,
+                              ingredient_id:
+                                nextCat === 'bahan' ? item.ingredient_id : '',
+                              inventory_batch_id:
+                                nextCat === 'bahan'
+                                  ? item.inventory_batch_id
+                                  : '',
+                              deduct_from_batch:
+                                nextCat === 'bahan'
+                                  ? item.deduct_from_batch
+                                  : false,
+                              unit:
+                                item.ingredient_id || isDefaultUnit || !item.unit
+                                  ? getDefaultUnitForCategory(nextCat)
+                                  : item.unit,
+                            });
+                          }}
+                          className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs focus:border-emerald-500 focus:outline-none"
+                        >
+                          <option value="bahan">Bahan Baku</option>
+                          <option value="barang">Barang / Kemasan</option>
+                          <option value="alat">Alat / Peralatan</option>
+                        </select>
+                      </div>
+
+                      {/* Pilih Master Bahan jika kategori bahan */}
+                      {item.item_category === 'bahan' && (
+                        <div className="sm:col-span-8">
+                          <label className="mb-1 block text-[11px] font-medium text-slate-600">
+                            Ambil dari Master Bahan (Opsional)
+                          </label>
+                          <select
+                            value={item.ingredient_id}
+                            onChange={(e) => {
+                              const ingId = e.target.value;
+                              const selectedIng = ingredients.find(
+                                (ing) => ing.id === ingId,
+                              );
+                              updateDraftItem(item.localId, {
+                                ingredient_id: ingId,
+                                inventory_batch_id: '',
+                                deduct_from_batch: false,
+                                item_name: selectedIng
+                                  ? selectedIng.name
+                                  : item.item_name,
+                                unit: selectedIng
+                                  ? selectedIng.unit
+                                  : item.unit,
+                              });
+                            }}
+                            className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs focus:border-emerald-500 focus:outline-none"
+                          >
+                            <option value="">
+                              -- Ketik manual atau pilih bahan --
+                            </option>
+                            {ingredients.map((ing) => (
+                              <option key={ing.id} value={ing.id}>
+                                {ing.name} ({ing.unit})
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                      )}
+
+                      {/* Nama Item */}
+                      <div
+                        className={
+                          item.item_category === 'bahan'
+                            ? 'sm:col-span-6'
+                            : 'sm:col-span-8'
+                        }
+                      >
+                        <label className="mb-1 block text-[11px] font-medium text-slate-600">
+                          Nama {RETURN_CATEGORY_LABELS[item.item_category]} *
+                        </label>
+                        <input
+                          type="text"
+                          required
+                          value={item.item_name}
+                          onChange={(e) =>
+                            updateDraftItem(item.localId, {
+                              item_name: e.target.value,
+                            })
+                          }
+                          placeholder={
+                            item.item_category === 'alat'
+                              ? 'Contoh: Timbangan Digital / Blender'
+                              : item.item_category === 'barang'
+                                ? 'Contoh: Cup Plastik 16oz / Kardus'
+                                : 'Contoh: Dada Ayam Fillet'
+                          }
+                          className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs focus:border-emerald-500 focus:outline-none"
+                        />
+                      </div>
+
+                      {/* Jumlah & Satuan */}
+                      <div className="sm:col-span-3">
+                        <label className="mb-1 block text-[11px] font-medium text-slate-600">
+                          Jumlah *
+                        </label>
+                        <input
+                          type="number"
+                          min="0.001"
+                          step="0.001"
+                          required
+                          value={item.quantity}
+                          onChange={(e) =>
+                            updateDraftItem(item.localId, {
+                              quantity: e.target.value,
+                            })
+                          }
+                          placeholder="0"
+                          className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs focus:border-emerald-500 focus:outline-none"
+                        />
+                      </div>
+
+                      <div className="sm:col-span-3">
+                        <label className="mb-1 block text-[11px] font-medium text-slate-600">
+                          Satuan *
+                        </label>
+                        <input
+                          type="text"
+                          required
+                          value={item.unit}
+                          onChange={(e) =>
+                            updateDraftItem(item.localId, {
+                              unit: e.target.value,
+                            })
+                          }
+                          placeholder="kg / pcs / unit"
+                          className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs focus:border-emerald-500 focus:outline-none"
+                        />
+                      </div>
+
+                      {/* Alasan Retur */}
+                      <div className="sm:col-span-6">
+                        <label className="mb-1 block text-[11px] font-medium text-slate-600">
+                          Alasan Retur *
+                        </label>
+                        <select
+                          value={item.reason}
+                          onChange={(e) =>
+                            updateDraftItem(item.localId, {
+                              reason: e.target.value as ReturnReason,
+                            })
+                          }
+                          className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs focus:border-emerald-500 focus:outline-none"
+                        >
+                          {(Object.keys(RETURN_REASON_LABELS) as ReturnReason[]).map(
+                            (reasonKey) => (
+                              <option key={reasonKey} value={reasonKey}>
+                                {RETURN_REASON_LABELS[reasonKey]}
+                              </option>
+                            ),
+                          )}
+                        </select>
+                      </div>
+
+                      {/* Estimasi Harga Satuan */}
+                      <div className="sm:col-span-6">
+                        <label className="mb-1 block text-[11px] font-medium text-slate-600">
+                          Estimasi Harga Satuan (Rp)
+                        </label>
+                        <input
+                          type="number"
+                          min="0"
+                          step="100"
+                          value={item.unit_price}
+                          onChange={(e) =>
+                            updateDraftItem(item.localId, {
+                              unit_price: e.target.value,
+                            })
+                          }
+                          className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs focus:border-emerald-500 focus:outline-none"
+                        />
+                      </div>
+
+                      {/* Tautkan Batch Gudang jika ada */}
+                      {item.item_category === 'bahan' &&
+                        matchingBatches.length > 0 && (
+                          <div className="sm:col-span-12 rounded-md border border-slate-200 bg-white p-2.5 space-y-2">
+                            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 sm:items-center">
+                              <div>
+                                <label className="mb-1 block text-[11px] font-medium text-slate-600">
+                                  Tautkan Batch Gudang (Opsional)
+                                </label>
+                                <select
+                                  value={item.inventory_batch_id}
+                                  onChange={(e) => {
+                                    const bId = e.target.value;
+                                    const selectedBatch = matchingBatches.find(
+                                      (b) => b.id === bId,
+                                    );
+                                    updateDraftItem(item.localId, {
+                                      inventory_batch_id: bId,
+                                      deduct_from_batch: Boolean(bId),
+                                      quantity:
+                                        selectedBatch && !item.quantity
+                                          ? String(selectedBatch.quantity)
+                                          : item.quantity,
+                                    });
+                                  }}
+                                  className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs focus:border-emerald-500 focus:outline-none"
+                                >
+                                  <option value="">
+                                    -- Tidak terikat batch tertentu --
+                                  </option>
+                                  {matchingBatches.map((b) => (
+                                    <option key={b.id} value={b.id}>
+                                      {b.quantity} {item.unit} • Exp{' '}
+                                      {b.expires_at} ({b.storage_location})
+                                    </option>
+                                  ))}
+                                </select>
+                              </div>
+
+                              {item.inventory_batch_id && (
+                                <label className="flex items-center gap-2 pt-3 text-xs text-slate-700 cursor-pointer">
+                                  <input
+                                    type="checkbox"
+                                    checked={item.deduct_from_batch}
+                                    onChange={(e) =>
+                                      updateDraftItem(item.localId, {
+                                        deduct_from_batch: e.target.checked,
+                                      })
+                                    }
+                                    className="rounded border-slate-300 text-emerald-600 focus:ring-emerald-500"
+                                  />
+                                  Kurangi stok batch gudang otomatis
+                                </label>
+                              )}
+                            </div>
+                          </div>
+                        )}
+
+                      {/* Catatan Kondisi */}
+                      <div className="sm:col-span-12">
+                        <label className="mb-1 block text-[11px] font-medium text-slate-600">
+                          Catatan Kondisi / Nomor Seri / Bukti Kerusakan
+                        </label>
+                        <input
+                          type="text"
+                          value={item.condition_notes}
+                          onChange={(e) =>
+                            updateDraftItem(item.localId, {
+                              condition_notes: e.target.value,
+                            })
+                          }
+                          placeholder="Contoh: Kemasan bocor saat diterima / tombol power tidak menyala"
+                          className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs focus:border-emerald-500 focus:outline-none"
+                        />
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+
+          <div>
+            <label className="mb-1 block text-xs font-medium text-slate-700">
+              Catatan Umum Retur (Opsional)
+            </label>
+            <input
+              type="text"
+              value={retNotes}
+              onChange={(e) => setRetNotes(e.target.value)}
+              placeholder="Contoh: Mohon dijemput kurir supplier sebelum pukul 14.00"
+              className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-emerald-500 focus:outline-none"
+            />
+          </div>
+
+          <button
+            type="submit"
+            disabled={
+              !supabaseConfigured ||
+              migrationMissing ||
+              retSubmitting ||
+              suppliers.length === 0
+            }
+            className="inline-flex w-full items-center justify-center gap-2 rounded-lg bg-emerald-600 px-4 py-2.5 text-sm font-medium text-white hover:bg-emerald-700 disabled:opacity-50"
+          >
+            <RotateCcw className="h-4 w-4" />
+            {retSubmitting ? 'Memproses Retur...' : 'Simpan Pengajuan Retur'}
+          </button>
+        </form>
+      </div>
+
+      {/* Daftar & Pelacakan Dokumen Retur */}
+      <div className="rounded-xl border border-slate-200 bg-white shadow-xs">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 px-5 py-4">
+          <div>
+            <h2 className="text-base font-semibold text-slate-900">
+              Daftar &amp; Pelacakan Retur ke Supplier
+            </h2>
+            <p className="text-xs text-slate-500">
+              Kelola status retur, salin pesan koordinasi WhatsApp/Email, dan
+              cetak nota retur.
+            </p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="relative">
+              <Search className="pointer-events-none absolute left-2.5 top-2 h-3.5 w-3.5 text-slate-400" />
+              <input
+                type="text"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="Cari no. retur / supplier / item..."
+                className="rounded-lg border border-slate-300 pl-8 pr-3 py-1.5 text-xs focus:border-emerald-500 focus:outline-none"
+              />
+            </div>
+
+            <select
+              value={filterCategory}
+              onChange={(e) =>
+                setFilterCategory(e.target.value as ReturnItemCategory | 'all')
+              }
+              className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs focus:border-emerald-500 focus:outline-none"
+            >
+              <option value="all">Semua Kategori</option>
+              <option value="bahan">Bahan Baku</option>
+              <option value="barang">Barang / Kemasan</option>
+              <option value="alat">Alat / Peralatan</option>
+            </select>
+
+            <select
+              value={filterStatus}
+              onChange={(e) =>
+                setFilterStatus(
+                  e.target.value as SupplierReturnStatus | 'all',
+                )
+              }
+              className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs focus:border-emerald-500 focus:outline-none"
+            >
+              <option value="all">Semua Status</option>
+              {(Object.keys(RETURN_STATUS_LABELS) as SupplierReturnStatus[]).map(
+                (st) => (
+                  <option key={st} value={st}>
+                    {RETURN_STATUS_LABELS[st]}
+                  </option>
+                ),
+              )}
+            </select>
+          </div>
+        </div>
+
+        {filteredReturns.length === 0 ? (
+          <div className="p-10 text-center">
+            <Wrench className="mx-auto h-10 w-10 text-slate-300" />
+            <h3 className="mt-3 text-sm font-medium text-slate-900">
+              Belum ada dokumen retur
+            </h3>
+            <p className="mt-1 text-xs text-slate-500">
+              Buat pengajuan retur barang, bahan, atau alat di form atas untuk
+              mulai melacak klaim ke supplier.
+            </p>
+          </div>
+        ) : (
+          <div className="divide-y divide-slate-200">
+            {filteredReturns.map((ret) => {
+              const badge = STATUS_BADGE[ret.status];
+              const nextStatuses = getNextReturnStatuses(ret.status);
+              const waPhone = normalizeWhatsAppPhone(ret.supplier?.phone);
+
+              return (
+                <div key={ret.id} className="p-5 space-y-3">
+                  <div className="flex flex-wrap items-start justify-between gap-3">
+                    <div>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="font-mono text-sm font-bold text-slate-900">
+                          {ret.return_number}
+                        </span>
+                        <span
+                          className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-medium ring-1 ring-inset ${badge.className}`}
+                        >
+                          {badge.label}
+                        </span>
+                        <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-[11px] font-medium text-slate-600">
+                          {RETURN_RESOLUTION_LABELS[ret.resolution_type]}
+                        </span>
+                      </div>
+                      <p className="mt-1 text-xs text-slate-500">
+                        Supplier:{' '}
+                        <strong className="text-slate-700">
+                          {ret.supplier?.name ?? 'Tidak diketahui'}
+                        </strong>
+                        {ret.supplier?.phone ? ` (${ret.supplier.phone})` : ''} •
+                        Tanggal: {ret.return_date}
+                      </p>
+                      {ret.notes && (
+                        <p className="mt-1 text-xs text-slate-600">
+                          Catatan: {ret.notes}
+                        </p>
+                      )}
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2">
+                      {ret.totalEstimatedValue > 0 && (
+                        <div className="mr-2 text-right">
+                          <p className="text-[11px] text-slate-500">
+                            Estimasi Klaim
+                          </p>
+                          <p className="text-sm font-semibold text-slate-900">
+                            {formatRupiah(ret.totalEstimatedValue)}
+                          </p>
+                        </div>
+                      )}
+
+                      <button
+                        type="button"
+                        onClick={() => void handleCopyMessage(ret)}
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                      >
+                        {copiedId === ret.id ? (
+                          <>
+                            <Check className="h-3.5 w-3.5 text-emerald-600" />
+                            Tersalin
+                          </>
+                        ) : (
+                          <>
+                            <ClipboardCopy className="h-3.5 w-3.5" />
+                            Salin Pesan
+                          </>
+                        )}
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => setPreviewReturn(ret)}
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                      >
+                        <FileText className="h-3.5 w-3.5" />
+                        Nota &amp; Draf
+                      </button>
+
+                      {waPhone && (
+                        <a
+                          href={`https://wa.me/${waPhone}?text=${encodeURIComponent(
+                            buildSupplierReturnMessage(ret),
+                          )}`}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-2.5 py-1.5 text-xs font-medium text-white hover:bg-emerald-700"
+                        >
+                          <MessageSquareText className="h-3.5 w-3.5" />
+                          Kirim WA
+                        </a>
+                      )}
+
+                      <button
+                        type="button"
+                        onClick={() => handleDeleteReturn(ret.id)}
+                        title="Hapus dokumen retur"
+                        className="rounded-lg p-1.5 text-slate-400 hover:bg-rose-50 hover:text-rose-600"
+                      >
+                        <Trash2 className="h-4 w-4" />
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Tabel Item Retur */}
+                  <div className="overflow-x-auto rounded-lg border border-slate-200">
+                    <table className="w-full text-left text-xs">
+                      <thead className="bg-slate-50 text-slate-600">
+                        <tr>
+                          <th className="px-3 py-2 font-medium">Kategori</th>
+                          <th className="px-3 py-2 font-medium">Nama Item</th>
+                          <th className="px-3 py-2 font-medium">Jumlah</th>
+                          <th className="px-3 py-2 font-medium">Alasan</th>
+                          <th className="px-3 py-2 font-medium">
+                            Kondisi / Catatan
+                          </th>
+                          <th className="px-3 py-2 text-right font-medium">
+                            Subtotal
+                          </th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100">
+                        {ret.items.map((item) => (
+                          <tr key={item.id}>
+                            <td className="px-3 py-2">
+                              <span
+                                className={`inline-flex rounded-full px-2 py-0.5 text-[11px] font-medium ring-1 ring-inset ${CATEGORY_BADGE[item.item_category]}`}
+                              >
+                                {RETURN_CATEGORY_LABELS[item.item_category]}
+                              </span>
+                            </td>
+                            <td className="px-3 py-2 font-medium text-slate-900">
+                              {item.item_name}
+                              {item.deducted_from_batch && (
+                                <span className="ml-1.5 rounded bg-emerald-50 px-1.5 py-0.5 text-[10px] font-normal text-emerald-700">
+                                  Stok gudang dikurangi
+                                </span>
+                              )}
+                            </td>
+                            <td className="px-3 py-2 text-slate-700">
+                              {item.quantity} {item.unit}
+                            </td>
+                            <td className="px-3 py-2 text-slate-600">
+                              {RETURN_REASON_LABELS[item.reason]}
+                            </td>
+                            <td className="px-3 py-2 text-slate-500">
+                              {item.condition_notes || '—'}
+                            </td>
+                            <td className="px-3 py-2 text-right font-medium text-slate-900">
+                              {item.unit_price > 0
+                                ? formatRupiah(item.quantity * item.unit_price)
+                                : '—'}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+
+                  {/* Status Workflow Action Bar */}
+                  {nextStatuses.length > 0 && (
+                    <div className="flex flex-wrap items-center gap-2 pt-1">
+                      <span className="text-[11px] font-medium text-slate-500">
+                        Tindak lanjut status:
+                      </span>
+                      {nextStatuses.map((nextSt) => (
+                        <button
+                          key={nextSt}
+                          type="button"
+                          onClick={() => handleUpdateStatus(ret.id, nextSt)}
+                          className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-[11px] font-medium ring-1 ring-inset transition ${
+                            nextSt === 'ditolak'
+                              ? 'bg-rose-50 text-rose-700 ring-rose-200 hover:bg-rose-100'
+                              : nextSt === 'selesai'
+                                ? 'bg-emerald-50 text-emerald-700 ring-emerald-200 hover:bg-emerald-100'
+                                : 'bg-slate-50 text-slate-700 ring-slate-200 hover:bg-slate-100'
+                          }`}
+                        >
+                          <ArrowRight className="h-3 w-3" />
+                          {RETURN_STATUS_LABELS[nextSt]}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </div>
+
+      {/* Modal Preview Nota Retur & Draf Pesan */}
+      {previewReturn && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4">
+          <div className="max-h-[90vh] w-full max-w-2xl overflow-y-auto rounded-2xl bg-white p-6 shadow-xl space-y-5">
+            <div className="flex items-start justify-between gap-4 border-b border-slate-200 pb-4">
+              <div>
+                <h3 className="text-base font-bold text-slate-900">
+                  Nota Retur &amp; Draf Komunikasi Supplier
+                </h3>
+                <p className="text-xs text-slate-500">
+                  {previewReturn.return_number} •{' '}
+                  {previewReturn.supplier?.name ?? 'Supplier'}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setPreviewReturn(null)}
+                className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-600"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            {/* Nota Ringkas */}
+            <div className="rounded-xl border border-slate-200 p-4 space-y-3 print:border-none">
+              <div className="flex flex-wrap justify-between gap-2 text-xs">
+                <div>
+                  <p className="font-semibold text-slate-900">
+                    FRESHFLOW AI — BERITA ACARA RETUR
+                  </p>
+                  <p className="text-slate-500">
+                    No. Dokumen: {previewReturn.return_number}
+                  </p>
+                  <p className="text-slate-500">
+                    Tanggal: {previewReturn.return_date}
+                  </p>
+                </div>
+                <div className="text-right">
+                  <p className="font-semibold text-slate-900">
+                    Kepada: {previewReturn.supplier?.name ?? '-'}
+                  </p>
+                  {previewReturn.supplier?.contact_name && (
+                    <p className="text-slate-500">
+                      UP: {previewReturn.supplier.contact_name}
+                    </p>
+                  )}
+                  {previewReturn.supplier?.phone && (
+                    <p className="text-slate-500">
+                      Telp: {previewReturn.supplier.phone}
+                    </p>
+                  )}
+                </div>
+              </div>
+
+              <div className="overflow-x-auto rounded-lg border border-slate-200">
+                <table className="w-full text-left text-xs">
+                  <thead className="bg-slate-50 text-slate-600">
+                    <tr>
+                      <th className="px-3 py-2 font-medium">Kategori</th>
+                      <th className="px-3 py-2 font-medium">Item</th>
+                      <th className="px-3 py-2 font-medium">Qty</th>
+                      <th className="px-3 py-2 font-medium">Alasan</th>
+                      <th className="px-3 py-2 text-right font-medium">Nilai</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {previewReturn.items.map((item) => (
+                      <tr key={item.id}>
+                        <td className="px-3 py-2">
+                          {RETURN_CATEGORY_LABELS[item.item_category]}
+                        </td>
+                        <td className="px-3 py-2 font-medium">
+                          {item.item_name}
+                          {item.condition_notes
+                            ? ` (${item.condition_notes})`
+                            : ''}
+                        </td>
+                        <td className="px-3 py-2">
+                          {item.quantity} {item.unit}
+                        </td>
+                        <td className="px-3 py-2">
+                          {RETURN_REASON_LABELS[item.reason]}
+                        </td>
+                        <td className="px-3 py-2 text-right">
+                          {item.unit_price > 0
+                            ? formatRupiah(item.quantity * item.unit_price)
+                            : '—'}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between text-xs text-slate-600">
+                <span>
+                  Resolusi:{' '}
+                  <strong>
+                    {RETURN_RESOLUTION_LABELS[previewReturn.resolution_type]}
+                  </strong>
+                </span>
+                {previewReturn.totalEstimatedValue > 0 && (
+                  <span>
+                    Total Klaim:{' '}
+                    <strong className="text-slate-900">
+                      {formatRupiah(previewReturn.totalEstimatedValue)}
+                    </strong>
+                  </span>
+                )}
+              </div>
+            </div>
+
+            {/* Draf Pesan Siap Kirim */}
+            <div className="space-y-2">
+              <div className="flex items-center justify-between">
+                <label className="text-xs font-semibold text-slate-700">
+                  Draf Pesan WhatsApp / Email ke Supplier
+                </label>
+                <button
+                  type="button"
+                  onClick={() => void handleCopyMessage(previewReturn)}
+                  className="inline-flex items-center gap-1 rounded-md bg-slate-100 px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-200"
+                >
+                  {copiedId === previewReturn.id ? (
+                    <>
+                      <Check className="h-3.5 w-3.5 text-emerald-600" />
+                      Tersalin
+                    </>
+                  ) : (
+                    <>
+                      <ClipboardCopy className="h-3.5 w-3.5" />
+                      Salin Teks
+                    </>
+                  )}
+                </button>
+              </div>
+              <textarea
+                readOnly
+                rows={9}
+                value={buildSupplierReturnMessage(previewReturn)}
+                className="w-full rounded-lg border border-slate-300 bg-slate-50 p-3 font-mono text-xs text-slate-800 focus:outline-none"
+              />
+            </div>
+
+            <div className="flex flex-wrap justify-end gap-2 border-t border-slate-200 pt-4">
+              <button
+                type="button"
+                onClick={() => window.print()}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50"
+              >
+                <Printer className="h-3.5 w-3.5" />
+                Cetak Nota
+              </button>
+              <button
+                type="button"
+                onClick={() => setPreviewReturn(null)}
+                className="rounded-lg bg-slate-900 px-4 py-2 text-xs font-medium text-white hover:bg-slate-800"
+              >
+                Tutup
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
