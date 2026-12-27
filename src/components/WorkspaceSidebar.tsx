@@ -3,7 +3,6 @@
 import {
   BookOpen,
   Calculator,
-  Database,
   LayoutDashboard,
   Leaf,
   MessageSquare,
@@ -83,7 +82,6 @@ interface WorkspaceSidebarProps {
   activeTab: WorkspaceTabKey;
   onSelectTab: (tab: WorkspaceTabKey) => void;
   badges: WorkspaceBadgeCounts;
-  supabaseConfigured: boolean;
   mobileOpen: boolean;
   onCloseMobile: () => void;
 }
@@ -111,7 +109,6 @@ export function WorkspaceSidebar({
   activeTab,
   onSelectTab,
   badges,
-  supabaseConfigured,
   mobileOpen,
   onCloseMobile,
 }: WorkspaceSidebarProps) {
@@ -291,29 +288,6 @@ export function WorkspaceSidebar({
           </div>
         ))}
       </nav>
-
-      {/* Footer Status */}
-      <div className="border-t border-white/10 p-4">
-        <div
-          className={`flex items-center gap-2.5 rounded-xl px-3 py-2.5 text-xs ${
-            supabaseConfigured
-              ? 'bg-emerald-500/15 text-emerald-100 ring-1 ring-inset ring-emerald-400/20'
-              : 'bg-amber-500/15 text-amber-100 ring-1 ring-inset ring-amber-400/25'
-          }`}
-        >
-          <Database className="h-4 w-4 shrink-0" aria-hidden="true" />
-          <div className="min-w-0">
-            <p className="font-semibold leading-tight">
-              {supabaseConfigured ? 'Supabase Aktif' : 'Belum Terhubung'}
-            </p>
-            <p className="truncate text-[11px] opacity-75">
-              {supabaseConfigured
-                ? 'PostgreSQL & Realtime siap'
-                : 'Atur .env.local terlebih dulu'}
-            </p>
-          </div>
-        </div>
-      </div>
     </div>
   );
 

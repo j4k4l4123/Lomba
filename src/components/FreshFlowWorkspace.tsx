@@ -402,7 +402,6 @@ export function FreshFlowWorkspace() {
         activeTab={activeTab}
         onSelectTab={handleSidebarSelectTab}
         badges={badges}
-        supabaseConfigured={supabaseConfigured}
         mobileOpen={mobileMenuOpen}
         onCloseMobile={() => setMobileMenuOpen(false)}
       />
