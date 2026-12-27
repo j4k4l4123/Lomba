@@ -7,6 +7,7 @@ import {
   Leaf,
   MessageSquare,
   RefreshCw,
+  ShieldCheck,
   Warehouse,
 } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
@@ -20,9 +21,10 @@ import { BomCalculatorTab } from './BomCalculatorTab';
 import { ClientChatWidget } from './ClientChatWidget';
 import { LiveChatTab } from './LiveChatTab';
 import { RecipesTab } from './RecipesTab';
+import { SafetyGuardsTab } from './SafetyGuardsTab';
 import { WarehouseAuditTab } from './WarehouseAuditTab';
 
-type TabKey = 'audit' | 'recipes' | 'bom' | 'chat';
+type TabKey = 'audit' | 'recipes' | 'bom' | 'safety' | 'chat';
 
 function getTodayIso(): string {
   return new Date().toISOString().slice(0, 10);
@@ -280,6 +282,18 @@ export function FreshFlowWorkspace() {
             <Calculator className="h-4 w-4" />
             Kalkulasi Kebutuhan (BOM)
           </button>
+          <button
+            type="button"
+            onClick={() => setActiveTab('safety')}
+            className={`inline-flex items-center gap-2 rounded-lg px-4 py-2 text-sm font-medium transition ${
+              activeTab === 'safety'
+                ? 'bg-emerald-600 text-white shadow-xs'
+                : 'bg-white text-slate-600 hover:bg-slate-100'
+            }`}
+          >
+            <ShieldCheck className="h-4 w-4" />
+            Fitur Pengaman
+          </button>
 
           <button
             type="button"
@@ -320,6 +334,14 @@ export function FreshFlowWorkspace() {
         {activeTab === 'bom' && (
           <BomCalculatorTab
             supabaseConfigured={supabaseConfigured}
+            menus={menus}
+            referenceDate={referenceDate}
+          />
+        )}
+        {activeTab === 'safety' && (
+          <SafetyGuardsTab
+            supabaseConfigured={supabaseConfigured}
+            ingredients={ingredients}
             menus={menus}
             referenceDate={referenceDate}
           />
