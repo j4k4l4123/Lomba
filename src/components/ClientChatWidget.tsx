@@ -215,7 +215,7 @@ export function ClientChatWidget({ supabaseConfigured }: ClientChatWidgetProps) 
   };
 
   return (
-    <div className="fixed right-5 bottom-5 z-50">
+    <div className="fixed right-5 bottom-5 z-40 print:hidden">
       {!isOpen ? (
         <button
           type="button"

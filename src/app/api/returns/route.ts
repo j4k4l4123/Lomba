@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { getTodayIsoDate, round3 } from '@/lib/domain/inventory-audit';
+import { normalizeSupplierForReturns } from '@/lib/domain/supplier';
 import {
   enrichSupplierReturns,
   generateReturnNumber,
@@ -82,10 +83,14 @@ export async function GET() {
   if (itemsRes.error) return apiError(itemsRes.error.message, 500);
   if (suppliersRes.error) return apiError(suppliersRes.error.message, 500);
 
+  const normalizedSuppliers = ((suppliersRes.data ?? []) as Supplier[]).map(
+    (row) => normalizeSupplierForReturns(row),
+  );
+
   const enriched = enrichSupplierReturns(
     (returnsRes.data ?? []) as SupplierReturn[],
     (itemsRes.data ?? []) as SupplierReturnItem[],
-    (suppliersRes.data ?? []) as Supplier[],
+    normalizedSuppliers,
   );
 
   return apiOk({
@@ -124,12 +129,21 @@ export async function POST(request: Request) {
     }
   }
 
-  const batchRecords = new Map<string, number>();
+  interface BatchSnapshot {
+    id: string;
+    ingredient_id: string;
+    quantity: number;
+    expires_at: string;
+    storage_location: string;
+    notes: string | null;
+  }
+
+  const batchRecords = new Map<string, BatchSnapshot>();
   if (batchDeductions.size > 0) {
     const batchIds = Array.from(batchDeductions.keys());
     const { data: batchesData, error: batchesError } = await supabase
       .from('inventory_batches')
-      .select('id, quantity')
+      .select('id, ingredient_id, quantity, expires_at, storage_location, notes')
       .in('id', batchIds);
 
     if (batchesError) {
@@ -137,20 +151,27 @@ export async function POST(request: Request) {
     }
 
     for (const row of batchesData ?? []) {
-      batchRecords.set(row.id as string, Number(row.quantity));
+      batchRecords.set(row.id as string, {
+        id: row.id as string,
+        ingredient_id: row.ingredient_id as string,
+        quantity: Number(row.quantity),
+        expires_at: row.expires_at as string,
+        storage_location: row.storage_location as string,
+        notes: (row.notes as string | null) ?? null,
+      });
     }
 
     for (const [batchId, requestedQty] of batchDeductions.entries()) {
-      const availableQty = batchRecords.get(batchId);
-      if (availableQty === undefined) {
+      const snapshot = batchRecords.get(batchId);
+      if (!snapshot) {
         return apiError(
           'Batch gudang yang dipilih sudah tidak tersedia.',
           404,
         );
       }
-      if (requestedQty > availableQty) {
+      if (requestedQty > snapshot.quantity) {
         return apiError(
-          `Jumlah retur (${requestedQty}) melebihi stok batch gudang (${availableQty}).`,
+          `Jumlah retur (${requestedQty}) melebihi stok batch gudang (${snapshot.quantity}).`,
           400,
         );
       }
@@ -219,19 +240,76 @@ export async function POST(request: Request) {
     return apiError(itemsError.message, 500);
   }
 
-  // Kurangi stok batch gudang yang diretur
-  for (const [batchId, deductQty] of batchDeductions.entries()) {
-    const currentQty = batchRecords.get(batchId) ?? 0;
-    const remaining = round3(currentQty - deductQty);
+  // Kurangi stok batch gudang yang diretur dengan pengecekan error & rollback jika gagal
+  const appliedMutations: Array<{
+    snapshot: BatchSnapshot;
+    wasDeleted: boolean;
+  }> = [];
 
-    if (remaining <= 0) {
-      await supabase.from('inventory_batches').delete().eq('id', batchId);
-    } else {
+  for (const [batchId, deductQty] of batchDeductions.entries()) {
+    const snapshot = batchRecords.get(batchId);
+    if (!snapshot) continue;
+
+    const remaining = round3(snapshot.quantity - deductQty);
+    const shouldDelete = remaining <= 0;
+
+    const mutationResult = shouldDelete
+      ? await supabase
+          .from('inventory_batches')
+          .delete()
+          .eq('id', batchId)
+          .eq('quantity', snapshot.quantity)
+          .select('id')
+      : await supabase
+          .from('inventory_batches')
+          .update({ quantity: remaining })
+          .eq('id', batchId)
+          .eq('quantity', snapshot.quantity)
+          .select('id');
+
+    const conflictOrFailed =
+      Boolean(mutationResult.error) ||
+      !mutationResult.data ||
+      mutationResult.data.length === 0;
+
+    if (conflictOrFailed) {
+      // Rollback mutasi batch yang sudah sempat berhasil & batalkan dokumen retur
+      for (const applied of appliedMutations.reverse()) {
+        if (applied.wasDeleted) {
+          await supabase.from('inventory_batches').insert({
+            id: applied.snapshot.id,
+            ingredient_id: applied.snapshot.ingredient_id,
+            quantity: applied.snapshot.quantity,
+            expires_at: applied.snapshot.expires_at,
+            storage_location: applied.snapshot.storage_location,
+            notes: applied.snapshot.notes,
+          });
+        } else {
+          await supabase
+            .from('inventory_batches')
+            .update({ quantity: applied.snapshot.quantity })
+            .eq('id', applied.snapshot.id);
+        }
+      }
+
       await supabase
-        .from('inventory_batches')
-        .update({ quantity: remaining })
-        .eq('id', batchId);
+        .from('supplier_returns')
+        .delete()
+        .eq('id', createdReturn.id);
+
+      if (mutationResult.error) {
+        return apiError(
+          `Gagal mengurangi stok batch gudang: ${mutationResult.error.message}`,
+          500,
+        );
+      }
+      return apiError(
+        'Stok batch gudang berubah saat retur diproses. Muat ulang data lalu coba lagi.',
+        409,
+      );
     }
+
+    appliedMutations.push({ snapshot, wasDeleted: shouldDelete });
   }
 
   const { data: supplierRow } = await supabase
@@ -243,7 +321,7 @@ export async function POST(request: Request) {
   const [enriched] = enrichSupplierReturns(
     [createdReturn as SupplierReturn],
     (createdItems ?? []) as SupplierReturnItem[],
-    supplierRow ? [supplierRow as Supplier] : [],
+    supplierRow ? [normalizeSupplierForReturns(supplierRow as Supplier)] : [],
   );
 
   return apiOk(enriched, 201);

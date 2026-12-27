@@ -232,7 +232,7 @@ export function FreshFlowWorkspace() {
   return (
     <div className="min-h-screen bg-slate-50">
       {/* Header */}
-      <header className="border-b border-slate-200 bg-white">
+      <header className="border-b border-slate-200 bg-white print:hidden">
         <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-4 px-4 py-4 sm:px-6">
           <div className="flex items-center gap-3">
             <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-emerald-600 text-white shadow-xs">
@@ -243,8 +243,8 @@ export function FreshFlowWorkspace() {
                 FreshFlow AI
               </h1>
               <p className="text-xs text-slate-500">
-                Audit Gudang, Kalkulasi Resep (BOM) &amp; Retur Supplier •
-                PostgreSQL (Supabase)
+                Audit Gudang, BOM, Retur Supplier, Fitur Pengaman &amp; Live
+                Chat • PostgreSQL (Supabase)
               </p>
             </div>
           </div>
@@ -293,11 +293,13 @@ export function FreshFlowWorkspace() {
                 <code>NEXT_PUBLIC_SUPABASE_ANON_KEY</code>.
               </li>
               <li>
-                Jalankan SQL dari{' '}
-                <code>supabase/migrations/001_audit_gudang_dan_resep.sql</code>{' '}
-                dan{' '}
-                <code>supabase/migrations/002_retur_bahan_baku.sql</code> di{' '}
-                <strong>Supabase SQL Editor</strong>.
+                Jalankan seluruh SQL migrasi secara berurutan di{' '}
+                <strong>Supabase SQL Editor</strong>:{' '}
+                <code>001_audit_gudang_dan_resep.sql</code>,{' '}
+                <code>002_live_chat_client.sql</code>,{' '}
+                <code>003_fitur_pengaman.sql</code>, dan{' '}
+                <code>004_retur_bahan_baku.sql</code> (di folder{' '}
+                <code>supabase/migrations/</code>).
               </li>
               <li>
                 Restart server (<code>npm run dev</code>) atau klik tombol{' '}
@@ -314,7 +316,7 @@ export function FreshFlowWorkspace() {
         )}
 
         {/* Navigation Tabs */}
-        <div className="flex flex-wrap gap-2 border-b border-slate-200 pb-3">
+        <div className="flex flex-wrap gap-2 border-b border-slate-200 pb-3 print:hidden">
           <button
             type="button"
             onClick={() => setActiveTab('audit')}
@@ -453,6 +455,7 @@ export function FreshFlowWorkspace() {
             ingredients={ingredients}
             menus={menus}
             referenceDate={referenceDate}
+            onSuppliersChanged={loadWorkspaceData}
           />
         )}
 

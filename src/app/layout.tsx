@@ -13,9 +13,10 @@ const geistMono = Geist_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "FreshFlow AI — Audit Gudang, BOM & Retur Supplier",
+  title:
+    "FreshFlow AI — Audit Gudang, BOM, Retur Supplier, Pengaman & Live Chat",
   description:
-    "FreshFlow AI: Audit stok bahan baku mudah rusak (perishable), kalkulasi kebutuhan resep (BOM), dan pengelolaan retur barang, bahan, dan alat ke supplier berbasis PostgreSQL & Supabase.",
+    "FreshFlow AI: Audit stok bahan baku mudah rusak (perishable), kalkulasi kebutuhan resep (BOM), retur barang/bahan/alat ke supplier, fitur pengaman pengadaan, dan live chat client realtime berbasis PostgreSQL & Supabase.",
 };
 
 export default function RootLayout({ children }: LayoutProps<"/">) {

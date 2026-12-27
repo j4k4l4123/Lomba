@@ -13,6 +13,17 @@ import type {
   SupplierCatalogItem,
   TriggeredReminderStage,
 } from '@/lib/domain/safetyGuards';
+import { normalizeSupplierForSafety } from '@/lib/domain/supplier';
+
+export class SafetyGuardStorageError extends Error {
+  readonly status: number;
+
+  constructor(message: string, status = 500) {
+    super(message);
+    this.name = 'SafetyGuardStorageError';
+    this.status = status;
+  }
+}
 
 function toNumber(value: unknown): number {
   const num = Number(value);
@@ -32,10 +43,9 @@ export async function listSuppliers(
 
   if (error) throw new Error(`Gagal memuat daftar pemasok: ${error.message}`);
 
-  return (data ?? []).map((row) => ({
-    ...row,
-    priority_rank: toNumber(row.priority_rank),
-  })) as Supplier[];
+  return (data ?? []).map((row) =>
+    normalizeSupplierForSafety(row as Record<string, unknown>),
+  );
 }
 
 export async function createSupplier(
@@ -49,11 +59,14 @@ export async function createSupplier(
     is_active?: boolean;
   },
 ): Promise<Supplier> {
+  const normalizedPhone = input.contact_phone?.trim() || null;
+
   const { data, error } = await supabase
     .from('suppliers')
     .insert({
       name: input.name.trim(),
-      contact_phone: input.contact_phone?.trim() || null,
+      contact_phone: normalizedPhone,
+      phone: normalizedPhone,
       estimated_delivery_time: input.estimated_delivery_time?.trim() || null,
       priority_rank: input.priority_rank ?? 1,
       api_status: input.api_status ?? 'online',
@@ -62,11 +75,16 @@ export async function createSupplier(
     .select('*')
     .single();
 
-  if (error) throw new Error(`Gagal menambah pemasok: ${error.message}`);
-  return {
-    ...data,
-    priority_rank: toNumber(data.priority_rank),
-  } as Supplier;
+  if (error) {
+    if (error.code === '23505') {
+      throw new SafetyGuardStorageError('Nama pemasok sudah terdaftar.', 409);
+    }
+    throw new SafetyGuardStorageError(
+      `Gagal menambah pemasok: ${error.message}`,
+      500,
+    );
+  }
+  return normalizeSupplierForSafety(data as Record<string, unknown>);
 }
 
 // ---------- Supplier Catalog ----------
@@ -272,7 +290,18 @@ export async function createDraftPurchaseOrder(
     .select('*')
     .single();
 
-  if (error) throw new Error(`Gagal membuat draf PO: ${error.message}`);
+  if (error) {
+    if (error.code === '23505') {
+      throw new SafetyGuardStorageError(
+        'Nomor referensi draf PO sudah terdaftar.',
+        409,
+      );
+    }
+    throw new SafetyGuardStorageError(
+      `Gagal membuat draf PO: ${error.message}`,
+      500,
+    );
+  }
 
   return {
     ...data,

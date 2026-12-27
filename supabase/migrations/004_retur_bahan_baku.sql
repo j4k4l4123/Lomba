@@ -1,4 +1,4 @@
--- FreshFlow AI — Fitur 2: Retur Barang, Bahan & Alat ke Supplier
+-- FreshFlow AI — Fitur Retur Barang, Bahan & Alat ke Supplier (Branch: Andre)
 -- Skema PostgreSQL untuk Supabase (TANPA data dummy / seed data)
 
 create extension if not exists pgcrypto;
@@ -14,18 +14,43 @@ begin
 end;
 $$;
 
--- 1. Master Supplier
+-- 1. Master Supplier Terpadu (kompatibel penuh dengan 003_fitur_pengaman.sql)
 create table if not exists public.suppliers (
   id uuid primary key default gen_random_uuid(),
   name text not null unique,
   contact_name text,
   phone text,
+  contact_phone text,
   email text,
   address text,
   notes text,
+  estimated_delivery_time text,
+  priority_rank integer not null default 1 check (priority_rank > 0),
+  api_status text not null default 'online' check (api_status in ('online', 'offline', 'degraded')),
+  is_active boolean not null default true,
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now()
 );
+
+-- Pastikan seluruh kolom terpadu tersedia meskipun tabel suppliers sudah dibuat dari 003_fitur_pengaman.sql
+alter table public.suppliers
+  add column if not exists contact_name text,
+  add column if not exists phone text,
+  add column if not exists contact_phone text,
+  add column if not exists email text,
+  add column if not exists address text,
+  add column if not exists notes text,
+  add column if not exists estimated_delivery_time text,
+  add column if not exists priority_rank integer not null default 1 check (priority_rank > 0),
+  add column if not exists api_status text not null default 'online' check (api_status in ('online', 'offline', 'degraded')),
+  add column if not exists is_active boolean not null default true;
+
+update public.suppliers
+set
+  phone = coalesce(nullif(btrim(phone), ''), nullif(btrim(contact_phone), '')),
+  contact_phone = coalesce(nullif(btrim(contact_phone), ''), nullif(btrim(phone), ''))
+where (nullif(btrim(phone), '') is null and nullif(btrim(contact_phone), '') is not null)
+   or (nullif(btrim(contact_phone), '') is null and nullif(btrim(phone), '') is not null);
 
 -- 2. Dokumen / Pengajuan Retur ke Supplier
 create table if not exists public.supplier_returns (

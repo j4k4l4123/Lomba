@@ -64,6 +64,7 @@ interface SafetyGuardsTabProps {
   ingredients: Ingredient[];
   menus: MenuWithRecipe[];
   referenceDate: string;
+  onSuppliersChanged?: () => Promise<void> | void;
 }
 
 function getTodayIso(): string {
@@ -79,6 +80,7 @@ export function SafetyGuardsTab({
   ingredients,
   menus,
   referenceDate,
+  onSuppliersChanged,
 }: SafetyGuardsTabProps) {
   const effectiveDate = referenceDate || getTodayIso();
   const [section, setSection] = useState<GuardSection>('price');
@@ -277,6 +279,7 @@ export function SafetyGuardsTab({
       setSupDelivery('');
       setSupPriority('1');
       setSupApiStatus('online');
+      await onSuppliersChanged?.();
     }
   }
 
@@ -435,7 +438,7 @@ export function SafetyGuardsTab({
       {!supabaseConfigured && (
         <div className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-xs text-amber-800">
           Hubungkan Supabase dan jalankan migrasi{' '}
-          <code>supabase/migrations/002_fitur_pengaman.sql</code> terlebih
+          <code>supabase/migrations/003_fitur_pengaman.sql</code> terlebih
           dahulu untuk menyimpan dan memuat data Fitur Pengaman.
         </div>
       )}

@@ -5,11 +5,29 @@
 -- 4. Pengingat Persetujuan Bertingkat (21.00 & 22.00 WIB)
 -- Skema PostgreSQL untuk Supabase (TANPA data dummy / seed data)
 
--- 1. Master Pemasok (Utama & Cadangan)
+create extension if not exists pgcrypto;
+
+-- Pastikan fungsi trigger updated_at tersedia
+create or replace function public.set_updated_at()
+returns trigger
+language plpgsql
+as $$
+begin
+  new.updated_at = now();
+  return new;
+end;
+$$;
+
+-- 1. Master Pemasok Terpadu (dipakai bersama oleh Fitur Pengaman & Retur Supplier)
 create table if not exists public.suppliers (
   id uuid primary key default gen_random_uuid(),
   name text not null unique,
+  contact_name text,
+  phone text,
   contact_phone text,
+  email text,
+  address text,
+  notes text,
   estimated_delivery_time text,
   priority_rank integer not null default 1 check (priority_rank > 0),
   api_status text not null default 'online' check (api_status in ('online', 'offline', 'degraded')),
@@ -17,6 +35,26 @@ create table if not exists public.suppliers (
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now()
 );
+
+-- Pastikan seluruh kolom terpadu tersedia meskipun tabel suppliers sudah dibuat lebih dulu
+alter table public.suppliers
+  add column if not exists contact_name text,
+  add column if not exists phone text,
+  add column if not exists contact_phone text,
+  add column if not exists email text,
+  add column if not exists address text,
+  add column if not exists notes text,
+  add column if not exists estimated_delivery_time text,
+  add column if not exists priority_rank integer not null default 1 check (priority_rank > 0),
+  add column if not exists api_status text not null default 'online' check (api_status in ('online', 'offline', 'degraded')),
+  add column if not exists is_active boolean not null default true;
+
+update public.suppliers
+set
+  phone = coalesce(nullif(btrim(phone), ''), nullif(btrim(contact_phone), '')),
+  contact_phone = coalesce(nullif(btrim(contact_phone), ''), nullif(btrim(phone), ''))
+where (nullif(btrim(phone), '') is null and nullif(btrim(contact_phone), '') is not null)
+   or (nullif(btrim(contact_phone), '') is null and nullif(btrim(phone), '') is not null);
 
 -- 2. Katalog Harga & Ketersediaan Stok per Pemasok
 create table if not exists public.supplier_catalog (

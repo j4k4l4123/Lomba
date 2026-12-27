@@ -1,4 +1,6 @@
 import { z } from 'zod';
+import { normalizeSupplierForReturns } from '@/lib/domain/supplier';
+import type { Supplier } from '@/lib/domain/types';
 import {
   apiError,
   apiOk,
@@ -34,7 +36,11 @@ export async function GET() {
     return apiError(error.message, 500);
   }
 
-  return apiOk(data ?? []);
+  return apiOk(
+    ((data ?? []) as Supplier[]).map((row) =>
+      normalizeSupplierForReturns(row),
+    ),
+  );
 }
 
 export async function POST(request: Request) {
@@ -56,12 +62,15 @@ export async function POST(request: Request) {
     );
   }
 
+  const normalizedPhone = parsed.data.phone || null;
+
   const { data, error } = await supabase
     .from('suppliers')
     .insert({
       name: parsed.data.name,
       contact_name: parsed.data.contact_name || null,
-      phone: parsed.data.phone || null,
+      phone: normalizedPhone,
+      contact_phone: normalizedPhone,
       email: parsed.data.email || null,
       address: parsed.data.address || null,
       notes: parsed.data.notes || null,
@@ -79,5 +88,5 @@ export async function POST(request: Request) {
     );
   }
 
-  return apiOk(data, 201);
+  return apiOk(normalizeSupplierForReturns(data as Supplier), 201);
 }

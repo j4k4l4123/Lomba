@@ -6,8 +6,10 @@ import {
   filterBulkOrderAnomalies,
   resolveSupplierWithFallback,
 } from '@/lib/domain/safetyGuards';
+import { normalizeSupplierForSafety } from '@/lib/domain/supplier';
 import type { Ingredient } from '@/lib/domain/types';
 import {
+  SafetyGuardStorageError,
   createDraftPurchaseOrder,
   createSalesTransaction,
   createSupplier,
@@ -35,9 +37,9 @@ const timeWibRegex = /^([01]?\d|2[0-3]):[0-5]\d$/;
 const safetyGuardActionSchema = z.discriminatedUnion('action', [
   z.object({
     action: z.literal('create_supplier'),
-    name: z.string().trim().min(1, 'Nama pemasok wajib diisi'),
-    contact_phone: z.string().trim().nullable().optional(),
-    estimated_delivery_time: z.string().trim().nullable().optional(),
+    name: z.string().trim().min(1, 'Nama pemasok wajib diisi').max(150),
+    contact_phone: z.string().trim().max(40).nullable().optional(),
+    estimated_delivery_time: z.string().trim().max(120).nullable().optional(),
     priority_rank: z.coerce.number().int().min(1, 'Prioritas minimal 1').default(1),
     api_status: z.enum(['online', 'offline', 'degraded']).default('online'),
     is_active: z.boolean().default(true),
@@ -241,7 +243,9 @@ export async function POST(request: Request) {
           .select('*')
           .single();
         if (error) return apiError(error.message, 500);
-        return apiOk(data);
+        return apiOk(
+          normalizeSupplierForSafety(data as Record<string, unknown>),
+        );
       }
 
       case 'upsert_catalog_item': {
@@ -321,6 +325,9 @@ export async function POST(request: Request) {
       }
     }
   } catch (err) {
+    if (err instanceof SafetyGuardStorageError) {
+      return apiError(err.message, err.status);
+    }
     return apiError(
       err instanceof Error ? err.message : 'Gagal memproses aksi fitur pengaman.',
       500,

@@ -288,21 +288,36 @@ export function SupplierReturnsTab({
   }
 
   async function handleDeleteSupplier(id: string) {
-    setFeedback(null);
-    const res = await fetch(`/api/suppliers/${id}`, { method: 'DELETE' });
-    const json = await res.json();
-    if (!res.ok || !json.success) {
-      setFeedback({
-        type: 'error',
-        message: json.error ?? 'Gagal menghapus supplier.',
-      });
+    if (
+      !window.confirm(
+        'Hapus supplier ini? Pastikan supplier tidak dipakai di Retur maupun Katalog Fitur Pengaman.',
+      )
+    ) {
       return;
     }
-    setFeedback({
-      type: 'success',
-      message: 'Supplier berhasil dihapus.',
-    });
-    await onRefresh();
+
+    setFeedback(null);
+    try {
+      const res = await fetch(`/api/suppliers/${id}`, { method: 'DELETE' });
+      const json = await res.json();
+      if (!res.ok || !json.success) {
+        setFeedback({
+          type: 'error',
+          message: json.error ?? 'Gagal menghapus supplier.',
+        });
+        return;
+      }
+      setFeedback({
+        type: 'success',
+        message: 'Supplier berhasil dihapus.',
+      });
+      await onRefresh();
+    } catch {
+      setFeedback({
+        type: 'error',
+        message: 'Terjadi kesalahan jaringan saat menghapus supplier.',
+      });
+    }
   }
 
   function updateDraftItem(
@@ -443,17 +458,28 @@ export function SupplierReturnsTab({
   }
 
   async function handleDeleteReturn(returnId: string) {
-    setFeedback(null);
-    const res = await fetch(`/api/returns/${returnId}`, { method: 'DELETE' });
-    const json = await res.json();
-    if (!res.ok || !json.success) {
-      setFeedback({
-        type: 'error',
-        message: json.error ?? 'Gagal menghapus dokumen retur.',
-      });
+    if (!window.confirm('Hapus dokumen retur ini secara permanen?')) {
       return;
     }
-    await onRefresh();
+
+    setFeedback(null);
+    try {
+      const res = await fetch(`/api/returns/${returnId}`, { method: 'DELETE' });
+      const json = await res.json();
+      if (!res.ok || !json.success) {
+        setFeedback({
+          type: 'error',
+          message: json.error ?? 'Gagal menghapus dokumen retur.',
+        });
+        return;
+      }
+      await onRefresh();
+    } catch {
+      setFeedback({
+        type: 'error',
+        message: 'Terjadi kesalahan jaringan saat menghapus dokumen retur.',
+      });
+    }
   }
 
   async function handleCopyMessage(ret: SupplierReturnWithDetails) {
@@ -476,7 +502,7 @@ export function SupplierReturnsTab({
           </h2>
           <p className="mt-1 text-xs text-amber-800">
             Jalankan SQL dari{' '}
-            <code>supabase/migrations/002_retur_bahan_baku.sql</code> di{' '}
+            <code>supabase/migrations/004_retur_bahan_baku.sql</code> di{' '}
             <strong>Supabase SQL Editor</strong>, lalu klik tombol{' '}
             <strong>Refresh</strong> di kanan atas.
           </p>
@@ -1451,9 +1477,9 @@ export function SupplierReturnsTab({
 
       {/* Modal Preview Nota Retur & Draf Pesan */}
       {previewReturn && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4">
-          <div className="max-h-[90vh] w-full max-w-2xl overflow-y-auto rounded-2xl bg-white p-6 shadow-xl space-y-5">
-            <div className="flex items-start justify-between gap-4 border-b border-slate-200 pb-4">
+        <div className="fixed inset-0 z-[60] flex items-center justify-center bg-slate-900/50 p-4 print:static print:bg-white print:p-0">
+          <div className="max-h-[90vh] w-full max-w-2xl overflow-y-auto rounded-2xl bg-white p-6 shadow-xl space-y-5 print:max-h-none print:overflow-visible print:rounded-none print:p-0 print:shadow-none">
+            <div className="flex items-start justify-between gap-4 border-b border-slate-200 pb-4 print:hidden">
               <div>
                 <h3 className="text-base font-bold text-slate-900">
                   Nota Retur &amp; Draf Komunikasi Supplier
@@ -1562,7 +1588,7 @@ export function SupplierReturnsTab({
             </div>
 
             {/* Draf Pesan Siap Kirim */}
-            <div className="space-y-2">
+            <div className="space-y-2 print:hidden">
               <div className="flex items-center justify-between">
                 <label className="text-xs font-semibold text-slate-700">
                   Draf Pesan WhatsApp / Email ke Supplier
@@ -1593,7 +1619,7 @@ export function SupplierReturnsTab({
               />
             </div>
 
-            <div className="flex flex-wrap justify-end gap-2 border-t border-slate-200 pt-4">
+            <div className="flex flex-wrap justify-end gap-2 border-t border-slate-200 pt-4 print:hidden">
               <button
                 type="button"
                 onClick={() => window.print()}
