@@ -21,9 +21,13 @@ import { getSupabaseBrowserClient } from '@/lib/supabase/client';
 
 interface ClientChatWidgetProps {
   supabaseConfigured: boolean;
+  onSessionCreated?: () => void;
 }
 
-export function ClientChatWidget({ supabaseConfigured }: ClientChatWidgetProps) {
+export function ClientChatWidget({
+  supabaseConfigured,
+  onSessionCreated,
+}: ClientChatWidgetProps) {
   const [isOpen, setIsOpen] = useState(false);
   const [session, setSession] = useState<ChatSession | null>(null);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
@@ -42,6 +46,15 @@ export function ClientChatWidget({ supabaseConfigured }: ClientChatWidgetProps) 
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setIsOpen(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isOpen]);
 
   useEffect(() => {
     if (!supabaseConfigured) return;
@@ -166,6 +179,7 @@ export function ClientChatWidget({ supabaseConfigured }: ClientChatWidgetProps) 
       setSession(createdSession);
       setMessages(createdMessages);
       setInitialMessage('');
+      onSessionCreated?.();
     } catch (err) {
       setErrorMsg(
         err instanceof Error ? err.message : 'Gagal memulai sesi chat.',
@@ -220,7 +234,7 @@ export function ClientChatWidget({ supabaseConfigured }: ClientChatWidgetProps) 
         <button
           type="button"
           onClick={() => setIsOpen(true)}
-          className="flex items-center gap-2 rounded-full bg-emerald-600 px-4 py-3 text-sm font-semibold text-white shadow-lg transition hover:bg-emerald-700"
+          className="flex min-h-12 items-center gap-2 rounded-full bg-[#0d211b] px-4 py-3 text-sm font-semibold text-white shadow-lg shadow-slate-950/20 ring-1 ring-white/10 transition-[background-color,transform] duration-150 ease-out hover:bg-emerald-700 active:scale-[0.97]"
           aria-label="Buka Live Chat Client"
         >
           <MessageCircle className="h-5 w-5" />
@@ -252,20 +266,22 @@ export function ClientChatWidget({ supabaseConfigured }: ClientChatWidgetProps) 
                 <button
                   type="button"
                   onClick={handleResetSession}
+                  aria-label="Mulai sesi chat baru"
                   title="Mulai Sesi Baru"
-                  className="rounded-lg p-1.5 text-emerald-100 hover:bg-emerald-700 hover:text-white"
+                  className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-emerald-100 hover:bg-emerald-700 hover:text-white"
                 >
-                  <PlusCircle className="h-4 w-4" />
+                  <PlusCircle className="h-4 w-4" aria-hidden="true" />
                 </button>
               )}
               <button
                 type="button"
                 onClick={() => setIsOpen(false)}
+                aria-label="Tutup jendela Live Chat"
                 title="Tutup"
-                className="rounded-lg p-1.5 text-emerald-100 hover:bg-emerald-700 hover:text-white"
+                className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-emerald-100 hover:bg-emerald-700 hover:text-white"
               >
-                <Minimize2 className="h-4 w-4 sm:hidden" />
-                <X className="hidden h-4 w-4 sm:block" />
+                <Minimize2 className="h-4 w-4 sm:hidden" aria-hidden="true" />
+                <X className="hidden h-4 w-4 sm:block" aria-hidden="true" />
               </button>
             </div>
           </div>

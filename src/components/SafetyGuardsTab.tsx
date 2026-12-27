@@ -65,6 +65,7 @@ interface SafetyGuardsTabProps {
   menus: MenuWithRecipe[];
   referenceDate: string;
   onSuppliersChanged?: () => Promise<void> | void;
+  initialSection?: GuardSection;
 }
 
 function getTodayIso(): string {
@@ -81,9 +82,10 @@ export function SafetyGuardsTab({
   menus,
   referenceDate,
   onSuppliersChanged,
+  initialSection = 'price',
 }: SafetyGuardsTabProps) {
   const effectiveDate = referenceDate || getTodayIso();
-  const [section, setSection] = useState<GuardSection>('price');
+  const [section, setSection] = useState<GuardSection>(initialSection);
   const [loading, setLoading] = useState<boolean>(false);
   const [submitting, setSubmitting] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
@@ -164,6 +166,10 @@ export function SafetyGuardsTab({
     [],
   );
 
+  const validSimTimeWib = /^([01]?\d|2[0-3]):[0-5]\d$/.test(simTimeWib.trim())
+    ? simTimeWib.trim()
+    : '';
+
   const reloadData = useCallback(async () => {
     if (!supabaseConfigured) {
       setData(null);
@@ -172,7 +178,7 @@ export function SafetyGuardsTab({
     setLoading(true);
     setError(null);
     try {
-      const next = await fetchSafetyData(effectiveDate, simTimeWib);
+      const next = await fetchSafetyData(effectiveDate, validSimTimeWib);
       setData(next);
     } catch (err) {
       setError(
@@ -183,13 +189,13 @@ export function SafetyGuardsTab({
     } finally {
       setLoading(false);
     }
-  }, [effectiveDate, fetchSafetyData, simTimeWib, supabaseConfigured]);
+  }, [effectiveDate, fetchSafetyData, validSimTimeWib, supabaseConfigured]);
 
   useEffect(() => {
     if (!supabaseConfigured) return;
     let cancelled = false;
 
-    fetchSafetyData(effectiveDate, simTimeWib)
+    fetchSafetyData(effectiveDate, validSimTimeWib)
       .then((next) => {
         if (cancelled) return;
         setData(next);
@@ -210,7 +216,7 @@ export function SafetyGuardsTab({
     return () => {
       cancelled = true;
     };
-  }, [effectiveDate, fetchSafetyData, simTimeWib, supabaseConfigured]);
+  }, [effectiveDate, fetchSafetyData, validSimTimeWib, supabaseConfigured]);
 
   async function postAction(
     payload: Record<string, unknown>,
@@ -231,6 +237,7 @@ export function SafetyGuardsTab({
       }
       setNotice(successMsg);
       await reloadData();
+      await onSuppliersChanged?.();
       return true;
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Terjadi kesalahan.');
@@ -279,7 +286,6 @@ export function SafetyGuardsTab({
       setSupDelivery('');
       setSupPriority('1');
       setSupApiStatus('online');
-      await onSuppliersChanged?.();
     }
   }
 
@@ -349,12 +355,16 @@ export function SafetyGuardsTab({
   }
 
   async function handleTriggerReminders() {
+    if (simTimeWib.trim() && !validSimTimeWib) {
+      setError('Format jam simulasi WIB harus HH:MM (contoh: 21:15 atau 22:05).');
+      return;
+    }
     const payload: Record<string, unknown> = {
       action: 'trigger_reminders',
       channel: reminderChannel,
     };
-    if (simTimeWib.trim()) {
-      payload.simulatedTimeWib = simTimeWib.trim();
+    if (validSimTimeWib) {
+      payload.simulatedTimeWib = validSimTimeWib;
     }
     await postAction(
       payload,
@@ -455,47 +465,58 @@ export function SafetyGuardsTab({
         </div>
       )}
 
-      {/* KPI Ringkasan 4 Fitur Pengaman */}
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+      {/* KPI Ringkasan 4 Fitur Pengaman — Pilih modul pengaman yang ingin dibuka */}
+      <div
+        role="tablist"
+        aria-label="Sub-fitur pengaman"
+        className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4"
+      >
         <button
           type="button"
+          role="tab"
+          aria-selected={section === 'price'}
           onClick={() => setSection('price')}
-          className={`rounded-xl border p-4 text-left transition ${
+          className={`rounded-2xl border p-4 text-left shadow-[0_1px_2px_rgba(15,23,42,0.03)] transition-[border-color,background-color,box-shadow,transform] duration-150 active:scale-[0.99] ${
             section === 'price'
               ? 'border-emerald-500 bg-emerald-50/50 ring-1 ring-emerald-500'
-              : 'border-slate-200 bg-white hover:bg-slate-50'
+              : 'border-slate-200/80 bg-white hover:border-slate-300'
           }`}
         >
           <div className="flex items-center justify-between">
-            <span className="text-xs font-medium text-slate-500">
-              Lonjakan Harga (&gt;15%)
+            <span className="text-xs font-semibold text-slate-600">
+              1. Lonjakan Harga (&gt;15%)
             </span>
             <TrendingUp
               className={`h-4 w-4 ${
                 spikeCount > 0 ? 'text-rose-600' : 'text-emerald-600'
               }`}
+              aria-hidden="true"
             />
           </div>
-          <p className="mt-2 text-2xl font-bold text-slate-900">{spikeCount}</p>
+          <p className="tabular-nums mt-2 text-2xl font-bold text-slate-900">
+            {spikeCount}
+          </p>
           <p className="mt-0.5 text-xs text-slate-500">Peringatan aktif</p>
         </button>
 
         <button
           type="button"
+          role="tab"
+          aria-selected={section === 'fallback'}
           onClick={() => setSection('fallback')}
-          className={`rounded-xl border p-4 text-left transition ${
+          className={`rounded-2xl border p-4 text-left shadow-[0_1px_2px_rgba(15,23,42,0.03)] transition-[border-color,background-color,box-shadow,transform] duration-150 active:scale-[0.99] ${
             section === 'fallback'
               ? 'border-emerald-500 bg-emerald-50/50 ring-1 ring-emerald-500'
-              : 'border-slate-200 bg-white hover:bg-slate-50'
+              : 'border-slate-200/80 bg-white hover:border-slate-300'
           }`}
         >
           <div className="flex items-center justify-between">
-            <span className="text-xs font-medium text-slate-500">
-              Pemasok Cadangan
+            <span className="text-xs font-semibold text-slate-600">
+              2. Pemasok Cadangan
             </span>
-            <Truck className="h-4 w-4 text-emerald-600" />
+            <Truck className="h-4 w-4 text-emerald-600" aria-hidden="true" />
           </div>
-          <p className="mt-2 text-2xl font-bold text-slate-900">
+          <p className="tabular-nums mt-2 text-2xl font-bold text-slate-900">
             {fallbackAvailableCount}
           </p>
           <p className="mt-0.5 text-xs text-slate-500">
@@ -505,20 +526,22 @@ export function SafetyGuardsTab({
 
         <button
           type="button"
+          role="tab"
+          aria-selected={section === 'anomaly'}
           onClick={() => setSection('anomaly')}
-          className={`rounded-xl border p-4 text-left transition ${
+          className={`rounded-2xl border p-4 text-left shadow-[0_1px_2px_rgba(15,23,42,0.03)] transition-[border-color,background-color,box-shadow,transform] duration-150 active:scale-[0.99] ${
             section === 'anomaly'
               ? 'border-emerald-500 bg-emerald-50/50 ring-1 ring-emerald-500'
-              : 'border-slate-200 bg-white hover:bg-slate-50'
+              : 'border-slate-200/80 bg-white hover:border-slate-300'
           }`}
         >
           <div className="flex items-center justify-between">
-            <span className="text-xs font-medium text-slate-500">
-              Filter Anomali
+            <span className="text-xs font-semibold text-slate-600">
+              3. Filter Anomali
             </span>
-            <Filter className="h-4 w-4 text-amber-600" />
+            <Filter className="h-4 w-4 text-amber-600" aria-hidden="true" />
           </div>
-          <p className="mt-2 text-2xl font-bold text-slate-900">
+          <p className="tabular-nums mt-2 text-2xl font-bold text-slate-900">
             {excludedCount}
           </p>
           <p className="mt-0.5 text-xs text-slate-500">Pesanan dikecualikan</p>
@@ -526,27 +549,30 @@ export function SafetyGuardsTab({
 
         <button
           type="button"
+          role="tab"
+          aria-selected={section === 'reminders'}
           onClick={() => setSection('reminders')}
-          className={`rounded-xl border p-4 text-left transition ${
+          className={`rounded-2xl border p-4 text-left shadow-[0_1px_2px_rgba(15,23,42,0.03)] transition-[border-color,background-color,box-shadow,transform] duration-150 active:scale-[0.99] ${
             section === 'reminders'
               ? 'border-emerald-500 bg-emerald-50/50 ring-1 ring-emerald-500'
-              : 'border-slate-200 bg-white hover:bg-slate-50'
+              : 'border-slate-200/80 bg-white hover:border-slate-300'
           }`}
         >
           <div className="flex items-center justify-between">
-            <span className="text-xs font-medium text-slate-500">
-              Pengingat 21/22 WIB
+            <span className="text-xs font-semibold text-slate-600">
+              4. Pengingat 21/22 WIB
             </span>
             <Bell
               className={`h-4 w-4 ${
                 dueReminderCount > 0 ? 'text-amber-600' : 'text-emerald-600'
               }`}
+              aria-hidden="true"
             />
           </div>
-          <p className="mt-2 text-2xl font-bold text-slate-900">
+          <p className="tabular-nums mt-2 text-2xl font-bold text-slate-900">
             {dueReminderCount}
           </p>
-          <p className="mt-0.5 text-xs text-slate-500">
+          <p className="tabular-nums mt-0.5 text-xs text-slate-500">
             Siap kirim ({liveReminderPreview.evaluatedTimeWib})
           </p>
         </button>

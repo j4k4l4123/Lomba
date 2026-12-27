@@ -27,11 +27,15 @@ import { getSupabaseBrowserClient } from '@/lib/supabase/client';
 
 interface LiveChatTabProps {
   supabaseConfigured: boolean;
+  onOpenCountChange?: (count: number) => void;
 }
 
 type StatusFilter = 'all' | ChatSessionStatus;
 
-export function LiveChatTab({ supabaseConfigured }: LiveChatTabProps) {
+export function LiveChatTab({
+  supabaseConfigured,
+  onOpenCountChange,
+}: LiveChatTabProps) {
   const [sessions, setSessions] = useState<ChatSessionWithPreview[]>([]);
   const [selectedSessionId, setSelectedSessionId] = useState<string | null>(null);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
@@ -48,6 +52,10 @@ export function LiveChatTab({ supabaseConfigured }: LiveChatTabProps) {
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    onOpenCountChange?.(sessions.filter((s) => s.status === 'open').length);
+  }, [onOpenCountChange, sessions]);
 
   const fetchSessions = useCallback(async () => {
     if (!supabaseConfigured) return;

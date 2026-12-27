@@ -1,6 +1,13 @@
 'use client';
 
-import { Calculator, CheckCircle2, ShoppingBag } from 'lucide-react';
+import {
+  ArrowRight,
+  Calculator,
+  CheckCircle2,
+  RotateCcw,
+  ShoppingBag,
+  Sparkles,
+} from 'lucide-react';
 import { useState } from 'react';
 import type { BomCalculationResult, MenuWithRecipe } from '@/lib/domain/types';
 
@@ -8,12 +15,14 @@ interface BomCalculatorTabProps {
   supabaseConfigured: boolean;
   menus: MenuWithRecipe[];
   referenceDate: string;
+  onOpenRecipes?: () => void;
 }
 
 export function BomCalculatorTab({
   supabaseConfigured,
   menus,
   referenceDate,
+  onOpenRecipes,
 }: BomCalculatorTabProps) {
   const [portionsByMenu, setPortionsByMenu] = useState<Record<string, string>>(
     {},
@@ -21,6 +30,32 @@ export function BomCalculatorTab({
   const [calculating, setCalculating] = useState(false);
   const [result, setResult] = useState<BomCalculationResult | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  const totalInputPortions = menus.reduce(
+    (acc, menu) => acc + (Number(portionsByMenu[menu.id] ?? 0) || 0),
+    0,
+  );
+
+  function incrementPortions(menuId: string, delta: number) {
+    setPortionsByMenu((prev) => {
+      const current = Number(prev[menuId] ?? 0) || 0;
+      return { ...prev, [menuId]: String(Math.max(0, current + delta)) };
+    });
+  }
+
+  function fillQuickSample() {
+    const next: Record<string, string> = {};
+    menus.forEach((menu, index) => {
+      next[menu.id] = String(index === 0 ? 80 : index === 1 ? 50 : 40);
+    });
+    setPortionsByMenu(next);
+  }
+
+  function resetInputs() {
+    setPortionsByMenu({});
+    setResult(null);
+    setErrorMsg(null);
+  }
 
   async function handleCalculate(e: React.FormEvent) {
     e.preventDefault();
@@ -56,99 +91,180 @@ export function BomCalculatorTab({
     }
   }
 
+  const itemsToBuyCount =
+    result?.items.filter((i) => i.netPurchaseNeeded > 0).length ?? 0;
+
   return (
-    <div className="space-y-6">
+    <div className="space-y-5">
       {menus.length === 0 ? (
-        <div className="rounded-xl border border-dashed border-slate-300 bg-white p-10 text-center">
-          <Calculator className="mx-auto h-10 w-10 text-slate-300" />
-          <h2 className="mt-3 text-sm font-semibold text-slate-900">
+        <div className="rounded-2xl border border-dashed border-slate-300 bg-white p-12 text-center">
+          <Calculator
+            className="mx-auto h-10 w-10 text-slate-300"
+            aria-hidden="true"
+          />
+          <h2 className="mt-3 text-sm font-bold text-slate-900">
             Belum ada menu untuk dihitung
           </h2>
-          <p className="mt-1 text-xs text-slate-500">
-            Buat minimal 1 menu beserta resepnya di tab{' '}
-            <strong>Menu &amp; Resep (BOM)</strong> terlebih dahulu.
+          <p className="mx-auto mt-1 max-w-sm text-xs text-slate-500">
+            Buat minimal 1 menu beserta resepnya di halaman{' '}
+            <strong>Menu &amp; Resep</strong> terlebih dahulu.
           </p>
+          {onOpenRecipes && (
+            <button
+              type="button"
+              onClick={onOpenRecipes}
+              className="mt-4 inline-flex h-10 items-center gap-2 rounded-xl bg-emerald-600 px-4 text-xs font-semibold text-white hover:bg-emerald-700"
+            >
+              Ke Menu &amp; Resep
+              <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+            </button>
+          )}
         </div>
       ) : (
         <form
           onSubmit={handleCalculate}
-          className="rounded-xl border border-slate-200 bg-white p-5 shadow-xs space-y-4"
+          className="space-y-4 rounded-2xl border border-slate-200/80 bg-white p-5 shadow-[0_1px_2px_rgba(15,23,42,0.03)]"
         >
-          <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap items-start justify-between gap-3">
             <div>
-              <h2 className="text-base font-semibold text-slate-900">
-                Simulasi Target Porsi &amp; Kalkulasi Belanja Bersih
+              <h2 className="text-base font-bold text-slate-900">
+                1. Masukkan Target Porsi Produksi
               </h2>
               <p className="text-xs text-slate-500">
-                Masukkan target produksi porsi per menu. Sistem otomatis
-                mengurangi kebutuhan resep dengan stok gudang layak pakai per{' '}
-                <strong>{referenceDate}</strong>.
+                Sistem menghitung kebutuhan resep lalu menguranginya dengan stok
+                layak pakai per <strong>{referenceDate || 'hari ini'}</strong>.
               </p>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={fillQuickSample}
+                className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-emerald-200 bg-emerald-50/70 px-3 text-xs font-semibold text-emerald-800 transition-[background-color] duration-150 hover:bg-emerald-100"
+              >
+                <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
+                Isi Contoh Cepat
+              </button>
+              <button
+                type="button"
+                onClick={resetInputs}
+                className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-600 hover:bg-slate-50"
+              >
+                <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+                Reset
+              </button>
             </div>
           </div>
 
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
-            {menus.map((menu) => (
-              <div
-                key={menu.id}
-                className="rounded-lg border border-slate-200 p-3 space-y-2"
-              >
-                <label className="block text-sm font-medium text-slate-900">
-                  {menu.name}
-                </label>
-                <div className="flex items-center gap-2">
-                  <input
-                    type="number"
-                    min={0}
-                    step={1}
-                    value={portionsByMenu[menu.id] ?? ''}
-                    onChange={(e) =>
-                      setPortionsByMenu((prev) => ({
-                        ...prev,
-                        [menu.id]: e.target.value,
-                      }))
-                    }
-                    placeholder="0"
-                    className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-emerald-500 focus:outline-none"
-                  />
-                  <span className="text-xs text-slate-500">porsi</span>
+            {menus.map((menu) => {
+              const inputId = `bom-portion-${menu.id}`;
+              return (
+                <div
+                  key={menu.id}
+                  className="space-y-2.5 rounded-xl border border-slate-200/80 bg-slate-50/50 p-3.5"
+                >
+                  <div>
+                    <label
+                      htmlFor={inputId}
+                      className="block text-sm font-bold text-slate-900"
+                    >
+                      {menu.name}
+                    </label>
+                    <p className="text-[11px] text-slate-500">
+                      {menu.recipe_items.length} komponen bahan
+                    </p>
+                  </div>
+
+                  <div className="flex items-center gap-2">
+                    <input
+                      id={inputId}
+                      type="number"
+                      min={0}
+                      step={1}
+                      value={portionsByMenu[menu.id] ?? ''}
+                      onChange={(e) =>
+                        setPortionsByMenu((prev) => ({
+                          ...prev,
+                          [menu.id]: e.target.value,
+                        }))
+                      }
+                      placeholder="0"
+                      className="tabular-nums h-10 w-full rounded-xl border border-slate-300 bg-white px-3 text-sm font-semibold text-slate-900 focus:border-emerald-500 focus:outline-none"
+                    />
+                    <span className="text-xs font-medium text-slate-500">
+                      porsi
+                    </span>
+                  </div>
+
+                  <div className="flex items-center gap-1.5">
+                    {[10, 25, 50].map((step) => (
+                      <button
+                        key={step}
+                        type="button"
+                        onClick={() => incrementPortions(menu.id, step)}
+                        className="tabular-nums flex-1 rounded-lg border border-slate-200 bg-white py-1 text-[11px] font-semibold text-slate-600 transition-[background-color,border-color,color] duration-150 hover:border-emerald-300 hover:bg-emerald-50 hover:text-emerald-700"
+                      >
+                        +{step}
+                      </button>
+                    ))}
+                  </div>
                 </div>
-              </div>
-            ))}
+              );
+            })}
           </div>
 
           {errorMsg && (
-            <div className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-800">
+            <div
+              role="alert"
+              className="rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs text-rose-800"
+            >
               {errorMsg}
             </div>
           )}
 
-          <button
-            type="submit"
-            disabled={!supabaseConfigured || calculating}
-            className="inline-flex items-center gap-2 rounded-lg bg-emerald-600 px-5 py-2.5 text-sm font-medium text-white transition hover:bg-emerald-700 disabled:cursor-not-allowed disabled:bg-slate-300"
-          >
-            <Calculator className="h-4 w-4" />
-            {calculating
-              ? 'Menghitung BOM...'
-              : 'Hitung Kebutuhan Belanja Bersih'}
-          </button>
+          <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 pt-3">
+            <p className="tabular-nums text-xs text-slate-600">
+              Total rencana:{' '}
+              <strong className="text-slate-900">
+                {totalInputPortions} porsi
+              </strong>
+            </p>
+            <button
+              type="submit"
+              disabled={!supabaseConfigured || calculating}
+              className="inline-flex h-10 items-center gap-2 rounded-xl bg-emerald-600 px-5 text-xs font-semibold text-white shadow-xs transition-[background-color,transform] duration-150 hover:bg-emerald-700 active:scale-[0.98] disabled:cursor-not-allowed disabled:bg-slate-300"
+            >
+              <Calculator className="h-4 w-4" aria-hidden="true" />
+              {calculating
+                ? 'Menghitung BOM...'
+                : 'Hitung Kebutuhan Belanja Bersih'}
+            </button>
+          </div>
         </form>
       )}
 
       {/* Results */}
       {result && (
-        <div className="rounded-xl border border-slate-200 bg-white shadow-xs">
-          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 p-5">
+        <div className="animate-panel-enter rounded-2xl border border-slate-200/80 bg-white shadow-[0_1px_2px_rgba(15,23,42,0.03)]">
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200/80 p-5">
             <div>
-              <h3 className="text-base font-semibold text-slate-900">
-                Hasil Breakdown Kebutuhan Bahan Baku (BOM)
+              <h3 className="text-base font-bold text-slate-900">
+                2. Daftar Belanja Bersih (BOM)
               </h3>
-              <p className="text-xs text-slate-500">
-                Total rencana: {result.totalPortionsPlanned} porsi dari{' '}
-                {result.totalMenusPlanned} menu (Tanggal audit:{' '}
-                {result.referenceDate})
+              <p className="tabular-nums text-xs text-slate-500">
+                {result.totalPortionsPlanned} porsi dari{' '}
+                {result.totalMenusPlanned} menu • Tanggal audit{' '}
+                {result.referenceDate}
               </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2 text-xs">
+              <span className="tabular-nums rounded-full bg-amber-50 px-3 py-1 font-semibold text-amber-800 ring-1 ring-inset ring-amber-200">
+                {itemsToBuyCount} bahan perlu dibeli
+              </span>
+              <span className="tabular-nums rounded-full bg-emerald-50 px-3 py-1 font-semibold text-emerald-700 ring-1 ring-inset ring-emerald-200">
+                {result.items.length - itemsToBuyCount} stok cukup
+              </span>
             </div>
           </div>
 
@@ -160,58 +276,60 @@ export function BomCalculatorTab({
           ) : (
             <div className="overflow-x-auto">
               <table className="w-full text-left text-sm">
-                <thead className="bg-slate-50 text-xs text-slate-600">
+                <thead className="bg-slate-50/90 text-xs text-slate-600">
                   <tr>
-                    <th className="px-4 py-3 font-medium">Bahan Baku</th>
-                    <th className="px-4 py-3 font-medium">Kebutuhan Total</th>
-                    <th className="px-4 py-3 font-medium">
-                      Stok Layak Pakai
-                    </th>
-                    <th className="px-4 py-3 font-medium">
-                      Kedaluwarsa Diabaikan
-                    </th>
-                    <th className="px-4 py-3 font-medium">
-                      Kebutuhan Belanja Bersih
-                    </th>
-                    <th className="px-4 py-3 font-medium">Rincian Menu</th>
+                    <th className="px-4 py-3 font-semibold">Bahan Baku</th>
+                    <th className="px-4 py-3 font-semibold">Butuh Total</th>
+                    <th className="px-4 py-3 font-semibold">Stok Layak</th>
+                    <th className="px-4 py-3 font-semibold">Basi Diabaikan</th>
+                    <th className="px-4 py-3 font-semibold">Aksi Belanja</th>
+                    <th className="px-4 py-3 font-semibold">Rincian Menu</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-slate-200">
+                <tbody className="divide-y divide-slate-200/80">
                   {result.items.map((item) => (
-                    <tr key={item.ingredientId} className="align-top">
-                      <td className="px-4 py-3 font-medium text-slate-900">
+                    <tr
+                      key={item.ingredientId}
+                      className="align-top hover:bg-slate-50/50"
+                    >
+                      <td className="px-4 py-3 font-bold text-slate-900">
                         {item.ingredientName}
                       </td>
-                      <td className="px-4 py-3 text-slate-700">
+                      <td className="tabular-nums px-4 py-3 text-slate-700">
                         {item.totalRequired} {item.unit}
                       </td>
-                      <td className="px-4 py-3 text-emerald-700 font-medium">
+                      <td className="tabular-nums px-4 py-3 font-semibold text-emerald-700">
                         {item.usableStock} {item.unit}
                       </td>
-                      <td className="px-4 py-3 text-rose-600">
+                      <td className="tabular-nums px-4 py-3 text-rose-600">
                         {item.expiredStockIgnored} {item.unit}
                       </td>
                       <td className="px-4 py-3">
                         {item.netPurchaseNeeded > 0 ? (
-                          <span className="inline-flex items-center gap-1.5 rounded-full bg-amber-50 px-2.5 py-1 text-xs font-semibold text-amber-800 ring-1 ring-inset ring-amber-200">
-                            <ShoppingBag className="h-3.5 w-3.5" />
+                          <span className="tabular-nums inline-flex items-center gap-1.5 rounded-full bg-amber-50 px-3 py-1 text-xs font-bold text-amber-800 ring-1 ring-inset ring-amber-200">
+                            <ShoppingBag
+                              className="h-3.5 w-3.5"
+                              aria-hidden="true"
+                            />
                             Beli {item.netPurchaseNeeded} {item.unit}
                           </span>
                         ) : (
-                          <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-50 px-2.5 py-1 text-xs font-semibold text-emerald-700 ring-1 ring-inset ring-emerald-200">
-                            <CheckCircle2 className="h-3.5 w-3.5" />
-                            Stok Cukup (Sisa {item.projectedRemaining}{' '}
-                            {item.unit})
+                          <span className="tabular-nums inline-flex items-center gap-1.5 rounded-full bg-emerald-50 px-3 py-1 text-xs font-bold text-emerald-700 ring-1 ring-inset ring-emerald-200">
+                            <CheckCircle2
+                              className="h-3.5 w-3.5"
+                              aria-hidden="true"
+                            />
+                            Cukup (Sisa {item.projectedRemaining} {item.unit})
                           </span>
                         )}
                       </td>
                       <td className="px-4 py-3 text-xs text-slate-600">
                         <ul className="space-y-1">
                           {item.contributions.map((c) => (
-                            <li key={c.menuId}>
+                            <li key={c.menuId} className="tabular-nums">
                               {c.menuName}: {c.portions} ×{' '}
                               {c.quantityPerPortion} ={' '}
-                              <strong>
+                              <strong className="text-slate-900">
                                 {c.subtotalRequired} {item.unit}
                               </strong>
                             </li>
