@@ -8,7 +8,7 @@ import {
   ShoppingBag,
   Sparkles,
 } from 'lucide-react';
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { BomCalculationResult, MenuWithRecipe } from '@/lib/domain/types';
 
 interface BomCalculatorTabProps {
@@ -28,8 +28,17 @@ export function BomCalculatorTab({
     {},
   );
   const [calculating, setCalculating] = useState(false);
-  const [result, setResult] = useState<BomCalculationResult | null>(null);
+  const resultsRef = useRef<HTMLDivElement>(null);
+  const [calculation, setResult] = useState<BomCalculationResult | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  const result = calculation?.referenceDate === referenceDate ? calculation : null;
+  useEffect(() => {
+    if (result) {
+      resultsRef.current?.focus({ preventScroll: true });
+      resultsRef.current?.scrollIntoView({ block: 'start' });
+    }
+  }, [result]);
 
   const totalInputPortions = menus.reduce(
     (acc, menu) => acc + (Number(portionsByMenu[menu.id] ?? 0) || 0),
@@ -37,6 +46,7 @@ export function BomCalculatorTab({
   );
 
   function incrementPortions(menuId: string, delta: number) {
+    setResult(null);
     setPortionsByMenu((prev) => {
       const current = Number(prev[menuId] ?? 0) || 0;
       return { ...prev, [menuId]: String(Math.max(0, current + delta)) };
@@ -48,6 +58,7 @@ export function BomCalculatorTab({
     menus.forEach((menu, index) => {
       next[menu.id] = String(index === 0 ? 80 : index === 1 ? 50 : 40);
     });
+    setResult(null);
     setPortionsByMenu(next);
   }
 
@@ -60,6 +71,7 @@ export function BomCalculatorTab({
   async function handleCalculate(e: React.FormEvent) {
     e.preventDefault();
     setErrorMsg(null);
+    setResult(null);
     setCalculating(true);
 
     try {
@@ -128,25 +140,26 @@ export function BomCalculatorTab({
           <div className="flex flex-wrap items-start justify-between gap-3">
             <div>
               <h2 className="text-base font-bold text-slate-900">
-                1. Masukkan Target Porsi Produksi
+                Target porsi per menu
               </h2>
               <p className="text-xs text-slate-500">
-                Sistem menghitung kebutuhan resep lalu menguranginya dengan stok
-                layak pakai per <strong>{referenceDate || 'hari ini'}</strong>.
+Isi jumlah porsi yang akan dibuat. Stok layak pakai akan dikurangi dari kebutuhan bahan.
               </p>
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
               <button
                 type="button"
+                disabled={calculating}
                 onClick={fillQuickSample}
                 className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-emerald-200 bg-emerald-50/70 px-3 text-xs font-semibold text-emerald-800 transition-[background-color] duration-150 hover:bg-emerald-100"
               >
                 <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
-                Isi Contoh Cepat
+                Isi contoh
               </button>
               <button
                 type="button"
+                disabled={calculating}
                 onClick={resetInputs}
                 className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-600 hover:bg-slate-50"
               >
@@ -156,23 +169,23 @@ export function BomCalculatorTab({
             </div>
           </div>
 
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+          <fieldset disabled={calculating} className="min-w-0 divide-y divide-slate-200 border-t border-slate-200">
             {menus.map((menu) => {
               const inputId = `bom-portion-${menu.id}`;
               return (
                 <div
                   key={menu.id}
-                  className="space-y-2.5 rounded-xl border border-slate-200/80 bg-slate-50/50 p-3.5"
+                  className="grid grid-cols-1 items-center gap-3 py-4 sm:grid-cols-[minmax(0,1fr)_10rem_12rem] sm:gap-5"
                 >
                   <div>
                     <label
                       htmlFor={inputId}
-                      className="block text-sm font-bold text-slate-900"
+                      className="block text-sm font-bold wrap-anywhere text-slate-900"
                     >
                       {menu.name}
                     </label>
-                    <p className="text-[11px] text-slate-500">
-                      {menu.recipe_items.length} komponen bahan
+                    <p className="text-xs text-slate-500">
+                      {menu.recipe_items.length} bahan
                     </p>
                   </div>
 
@@ -183,16 +196,17 @@ export function BomCalculatorTab({
                       min={0}
                       step={1}
                       value={portionsByMenu[menu.id] ?? ''}
-                      onChange={(e) =>
+                      onChange={(e) => {
+                        setResult(null);
                         setPortionsByMenu((prev) => ({
                           ...prev,
                           [menu.id]: e.target.value,
-                        }))
-                      }
+                        }));
+                      }}
                       placeholder="0"
                       className="tabular-nums h-10 w-full rounded-xl border border-slate-300 bg-white px-3 text-sm font-semibold text-slate-900 focus:border-emerald-500 focus:outline-none"
                     />
-                    <span className="text-xs font-medium text-slate-500">
+                    <span className="shrink-0 text-xs font-medium text-slate-500">
                       porsi
                     </span>
                   </div>
@@ -202,8 +216,9 @@ export function BomCalculatorTab({
                       <button
                         key={step}
                         type="button"
+                        aria-label={`Tambah ${step} porsi ${menu.name}`}
                         onClick={() => incrementPortions(menu.id, step)}
-                        className="tabular-nums flex-1 rounded-lg border border-slate-200 bg-white py-1 text-[11px] font-semibold text-slate-600 transition-[background-color,border-color,color] duration-150 hover:border-emerald-300 hover:bg-emerald-50 hover:text-emerald-700"
+                        className="tabular-nums flex-1 rounded-lg border border-slate-200 bg-white py-1 text-xs font-semibold text-slate-600 transition-[background-color,border-color,color] duration-150 hover:border-emerald-300 hover:bg-emerald-50 hover:text-emerald-700"
                       >
                         +{step}
                       </button>
@@ -212,7 +227,7 @@ export function BomCalculatorTab({
                 </div>
               );
             })}
-          </div>
+          </fieldset>
 
           {errorMsg && (
             <div
@@ -225,20 +240,20 @@ export function BomCalculatorTab({
 
           <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 pt-3">
             <p className="tabular-nums text-xs text-slate-600">
-              Total rencana:{' '}
+              Total{' '}
               <strong className="text-slate-900">
                 {totalInputPortions} porsi
               </strong>
             </p>
             <button
               type="submit"
-              disabled={!supabaseConfigured || calculating}
-              className="inline-flex h-10 items-center gap-2 rounded-xl bg-emerald-600 px-5 text-xs font-semibold text-white shadow-xs transition-[background-color,transform] duration-150 hover:bg-emerald-700 active:scale-[0.98] disabled:cursor-not-allowed disabled:bg-slate-300"
+              disabled={!supabaseConfigured || calculating || totalInputPortions <= 0}
+              className="inline-flex h-10 items-center gap-2 rounded-xl bg-emerald-600 px-5 text-xs font-semibold text-white shadow-xs transition-[background-color,transform] duration-150 hover:bg-emerald-700 active:scale-[0.98] disabled:cursor-not-allowed disabled:bg-slate-200 disabled:text-slate-600"
             >
               <Calculator className="h-4 w-4" aria-hidden="true" />
               {calculating
-                ? 'Menghitung BOM...'
-                : 'Hitung Kebutuhan Belanja Bersih'}
+                ? 'Menghitung…'
+                : 'Hitung belanja'}
             </button>
           </div>
         </form>
@@ -246,16 +261,18 @@ export function BomCalculatorTab({
 
       {/* Results */}
       {result && (
-        <div className="animate-panel-enter rounded-2xl border border-slate-200/80 bg-white shadow-[0_1px_2px_rgba(15,23,42,0.03)]">
+        <div ref={resultsRef} tabIndex={-1} role="region" aria-label="Daftar belanja" className="animate-panel-enter rounded-2xl border border-slate-200/80 bg-white shadow-[0_1px_2px_rgba(15,23,42,0.03)]">
           <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200/80 p-5">
             <div>
               <h3 className="text-base font-bold text-slate-900">
-                2. Daftar Belanja Bersih (BOM)
+                Daftar belanja
               </h3>
               <p className="tabular-nums text-xs text-slate-500">
                 {result.totalPortionsPlanned} porsi dari{' '}
                 {result.totalMenusPlanned} menu • Tanggal audit{' '}
-                {result.referenceDate}
+                <time className="whitespace-nowrap" dateTime={result.referenceDate}>
+                  {new Date(result.referenceDate).toLocaleDateString('id-ID', { dateStyle: 'medium', timeZone: 'UTC' })}
+                </time>
               </p>
             </div>
             <div className="flex flex-wrap items-center gap-2 text-xs">
@@ -275,14 +292,14 @@ export function BomCalculatorTab({
             </div>
           ) : (
             <div className="overflow-x-auto">
-              <table className="w-full text-left text-sm">
+              <table className="responsive-table w-full text-left text-sm">
                 <thead className="bg-slate-50/90 text-xs text-slate-600">
                   <tr>
                     <th className="px-4 py-3 font-semibold">Bahan Baku</th>
                     <th className="px-4 py-3 font-semibold">Butuh Total</th>
                     <th className="px-4 py-3 font-semibold">Stok Layak</th>
-                    <th className="px-4 py-3 font-semibold">Basi Diabaikan</th>
-                    <th className="px-4 py-3 font-semibold">Aksi Belanja</th>
+                    <th className="px-4 py-3 font-semibold">Kedaluwarsa</th>
+                    <th className="px-4 py-3 font-semibold">Perlu dibeli</th>
                     <th className="px-4 py-3 font-semibold">Rincian Menu</th>
                   </tr>
                 </thead>
@@ -292,19 +309,19 @@ export function BomCalculatorTab({
                       key={item.ingredientId}
                       className="align-top hover:bg-slate-50/50"
                     >
-                      <td className="px-4 py-3 font-bold text-slate-900">
+                      <td data-label="Bahan" className="px-4 py-3 font-bold text-slate-900">
                         {item.ingredientName}
                       </td>
-                      <td className="tabular-nums px-4 py-3 text-slate-700">
+                      <td data-label="Kebutuhan" className="tabular-nums px-4 py-3 text-slate-700">
                         {item.totalRequired} {item.unit}
                       </td>
-                      <td className="tabular-nums px-4 py-3 font-semibold text-emerald-700">
+                      <td data-label="Stok layak" className="tabular-nums px-4 py-3 font-semibold text-emerald-700">
                         {item.usableStock} {item.unit}
                       </td>
-                      <td className="tabular-nums px-4 py-3 text-rose-600">
+                      <td data-label="Kedaluwarsa" className="tabular-nums px-4 py-3 text-rose-600">
                         {item.expiredStockIgnored} {item.unit}
                       </td>
-                      <td className="px-4 py-3">
+                      <td data-label="Perlu dibeli" className="px-4 py-3">
                         {item.netPurchaseNeeded > 0 ? (
                           <span className="tabular-nums inline-flex items-center gap-1.5 rounded-full bg-amber-50 px-3 py-1 text-xs font-bold text-amber-800 ring-1 ring-inset ring-amber-200">
                             <ShoppingBag
@@ -323,7 +340,7 @@ export function BomCalculatorTab({
                           </span>
                         )}
                       </td>
-                      <td className="px-4 py-3 text-xs text-slate-600">
+                      <td data-label="Menu" className="px-4 py-3 text-xs text-slate-600">
                         <ul className="space-y-1">
                           {item.contributions.map((c) => (
                             <li key={c.menuId} className="tabular-nums">

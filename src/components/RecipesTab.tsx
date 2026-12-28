@@ -19,6 +19,7 @@ interface RecipesTabProps {
   menus: MenuWithRecipe[];
   onRefresh: () => Promise<void>;
   onOpenAudit?: () => void;
+  createOnOpen?: boolean;
   onOpenBom?: () => void;
 }
 
@@ -42,8 +43,9 @@ export function RecipesTab({
   onRefresh,
   onOpenAudit,
   onOpenBom,
+  createOnOpen = false,
 }: RecipesTabProps) {
-  const [showCreateForm, setShowCreateForm] = useState(false);
+  const [showCreateForm, setShowCreateForm] = useState(createOnOpen);
   const [searchQuery, setSearchQuery] = useState('');
   const [menuName, setMenuName] = useState('');
   const [menuDesc, setMenuDesc] = useState('');
@@ -141,7 +143,7 @@ export function RecipesTab({
       setShowCreateForm(false);
       setFeedback({
         type: 'success',
-        message: 'Menu dan takaran resep (BOM) berhasil disimpan.',
+        message: 'Menu dan resep berhasil disimpan.',
       });
       await onRefresh();
     } catch {
@@ -155,7 +157,7 @@ export function RecipesTab({
   }
 
   async function handleDeleteMenu(id: string, name: string) {
-    if (!window.confirm(`Hapus menu "${name}" beserta resep BOM-nya?`)) {
+    if (!window.confirm(`Hapus menu "${name}" beserta resepnya?`)) {
       return;
     }
     setFeedback(null);
@@ -184,47 +186,49 @@ export function RecipesTab({
 
   return (
     <div className="space-y-5">
-      {/* Action Toolbar */}
-      <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200/80 bg-white p-3.5 shadow-[0_1px_2px_rgba(15,23,42,0.03)]">
-        <div className="relative min-w-[220px] flex-1">
-          <Search
-            className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-slate-400"
-            aria-hidden="true"
-          />
-          <input
-            type="search"
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="Cari menu atau bahan penyusun..."
-            aria-label="Cari menu atau bahan"
-            className="h-10 w-full rounded-xl border border-slate-200 bg-slate-50/70 pr-3 pl-9 text-sm text-slate-800 placeholder:text-slate-400 transition-[border-color,background-color] duration-150 focus:border-emerald-500 focus:bg-white focus:outline-none"
-          />
-        </div>
+      {ingredients.length > 0 && (menus.length > 0 || showCreateForm) && (
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="relative min-w-[220px] flex-1">
+            <Search
+              className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-slate-400"
+              aria-hidden="true"
+            />
+            <input
+              type="search"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="Cari menu atau bahan penyusun..."
+              aria-label="Cari menu atau bahan"
+              className="h-11 w-full rounded-xl border border-slate-300 bg-white pr-3 pl-9 text-sm text-slate-800 placeholder:text-slate-400 transition-[border-color,background-color] duration-150 focus:border-emerald-500 focus:bg-white focus:outline-none"
+            />
+          </div>
 
-        <div className="flex flex-wrap items-center gap-2">
-          {menus.length > 0 && onOpenBom && (
+          <div className="flex flex-wrap items-center gap-2">
+            {menus.length > 0 && onOpenBom && (
+              <button
+                type="button"
+                onClick={onOpenBom}
+                className="inline-flex h-10 items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 text-xs font-semibold text-slate-700 transition-[background-color,border-color] duration-150 hover:border-emerald-300 hover:bg-emerald-50 hover:text-emerald-700"
+              >
+                <Calculator className="h-4 w-4" aria-hidden="true" />
+                Hitung belanja
+                <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+              </button>
+            )}
+
             <button
               type="button"
-              onClick={onOpenBom}
-              className="inline-flex h-10 items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 text-xs font-semibold text-slate-700 transition-[background-color,border-color] duration-150 hover:border-emerald-300 hover:bg-emerald-50 hover:text-emerald-700"
+              onClick={() => setShowCreateForm((prev) => !prev)}
+              aria-expanded={showCreateForm}
+              disabled={!supabaseConfigured || ingredients.length === 0}
+              className="inline-flex h-10 items-center gap-2 rounded-xl bg-emerald-600 px-4 text-xs font-semibold text-white shadow-xs transition-[background-color,transform] duration-150 hover:bg-emerald-700 active:scale-[0.98] disabled:cursor-not-allowed disabled:bg-slate-300"
             >
-              <Calculator className="h-4 w-4" aria-hidden="true" />
-              Hitung BOM
-              <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+              {showCreateForm ? <X size={16} /> : <Plus size={16} />}
+              {showCreateForm ? 'Tutup formulir' : 'Buat resep'}
             </button>
-          )}
-
-          <button
-            type="button"
-            onClick={() => setShowCreateForm((prev) => !prev)}
-            disabled={!supabaseConfigured || ingredients.length === 0}
-            className="inline-flex h-10 items-center gap-2 rounded-xl bg-emerald-600 px-4 text-xs font-semibold text-white shadow-xs transition-[background-color,transform] duration-150 hover:bg-emerald-700 active:scale-[0.98] disabled:cursor-not-allowed disabled:bg-slate-300"
-          >
-            <Plus className="h-4 w-4" aria-hidden="true" />
-            Buat Menu &amp; Resep
-          </button>
+          </div>
         </div>
-      </div>
+        )}
 
       {feedback && (
         <div
@@ -255,10 +259,10 @@ export function RecipesTab({
             aria-hidden="true"
           />
           <h2 className="mt-3 text-sm font-bold text-slate-900">
-            Belum ada Master Bahan Baku
+            Belum ada bahan baku
           </h2>
           <p className="mx-auto mt-1 max-w-sm text-xs text-slate-500">
-            Tambahkan minimal 1 bahan baku di Audit Gudang terlebih dahulu
+            Tambahkan minimal 1 bahan baku di Stok gudang terlebih dahulu
             sebelum menyusun takaran resep.
           </p>
           {onOpenAudit && (
@@ -267,7 +271,7 @@ export function RecipesTab({
               onClick={onOpenAudit}
               className="mt-4 inline-flex h-10 items-center gap-2 rounded-xl bg-emerald-600 px-4 text-xs font-semibold text-white hover:bg-emerald-700"
             >
-              Ke Audit Gudang
+              Tambah bahan
               <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
             </button>
           )}
@@ -281,11 +285,10 @@ export function RecipesTab({
             <div className="flex items-start justify-between gap-3">
               <div>
                 <h2 className="text-base font-bold text-slate-900">
-                  Tambah Menu &amp; Takaran Resep (BOM per 1 Porsi)
+                  Buat resep baru
                 </h2>
                 <p className="text-xs text-slate-500">
-                  Tentukan komposisi gramasi atau satuan bahan baku yang
-                  dibutuhkan untuk 1 porsi menu.
+                  Gunakan takaran untuk satu porsi.
                 </p>
               </div>
               <button
@@ -437,93 +440,95 @@ export function RecipesTab({
       )}
 
       {/* Registered Menus Grid */}
-      <div className="rounded-2xl border border-slate-200/80 bg-white shadow-[0_1px_2px_rgba(15,23,42,0.03)]">
-        <div className="flex items-center justify-between border-b border-slate-200/80 px-5 py-4">
-          <h2 className="text-sm font-bold text-slate-900">
-            Daftar Menu &amp; Standar Resep{' '}
-            <span className="tabular-nums text-slate-600">
-              ({filteredMenus.length})
-            </span>
-          </h2>
-        </div>
-
-        {menus.length === 0 ? (
-          <div className="p-12 text-center">
-            <UtensilsCrossed
-              className="mx-auto h-10 w-10 text-slate-300"
-              aria-hidden="true"
-            />
-            <h3 className="mt-3 text-sm font-bold text-slate-900">
-              Belum ada menu terdaftar
-            </h3>
-            <p className="mx-auto mt-1 max-w-sm text-xs text-slate-500">
-              Tambahkan menu beserta takaran bahan per porsinya agar siap
-              dihitung di Kalkulasi Belanja (BOM).
-            </p>
-            {ingredients.length > 0 && (
-              <button
-                type="button"
-                onClick={() => setShowCreateForm(true)}
-                className="mt-4 inline-flex h-10 items-center gap-2 rounded-xl bg-emerald-600 px-4 text-xs font-semibold text-white hover:bg-emerald-700"
-              >
-                <Plus className="h-4 w-4" aria-hidden="true" />
-                Buat Menu Pertama
-              </button>
-            )}
+      {ingredients.length > 0 && (!showCreateForm || menus.length > 0) && (
+        <div className="panel">
+          <div className="flex items-center justify-between border-b border-slate-200/80 px-5 py-4">
+            <h2 className="text-lg font-semibold">
+              Daftar resep{' '}
+              <span className="tabular-nums text-slate-600">
+                ({filteredMenus.length})
+              </span>
+            </h2>
           </div>
-        ) : filteredMenus.length === 0 ? (
-          <div className="p-10 text-center text-xs text-slate-500">
-            Tidak ada menu yang cocok dengan kata kunci &ldquo;{searchQuery}
-            &rdquo;.
-          </div>
-        ) : (
-          <div className="grid grid-cols-1 gap-4 p-5 md:grid-cols-2">
-            {filteredMenus.map((menu) => (
-              <div
-                key={menu.id}
-                className="space-y-3 rounded-2xl border border-slate-200/80 bg-slate-50/40 p-4"
-              >
-                <div className="flex items-start justify-between gap-2">
-                  <div>
-                    <h3 className="text-sm font-bold text-slate-900">
-                      {menu.name}
-                    </h3>
-                    {menu.description && (
-                      <p className="mt-0.5 text-xs text-slate-500">
-                        {menu.description}
-                      </p>
-                    )}
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => void handleDeleteMenu(menu.id, menu.name)}
-                    aria-label={`Hapus menu ${menu.name}`}
-                    title="Hapus menu"
-                    className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl text-slate-400 transition-[background-color,color] duration-150 hover:bg-rose-50 hover:text-rose-600"
-                  >
-                    <Trash2 className="h-4 w-4" aria-hidden="true" />
-                  </button>
-                </div>
 
-                <ul className="space-y-1.5 rounded-xl border border-slate-200/70 bg-white p-3 text-xs">
-                  {menu.recipe_items.map((item) => (
-                    <li
-                      key={item.id}
-                      className="flex items-center justify-between text-slate-700"
+          {menus.length === 0 ? (
+            <div className="p-12 text-center">
+              <UtensilsCrossed
+                className="mx-auto h-10 w-10 text-slate-300"
+                aria-hidden="true"
+              />
+              <h3 className="mt-3 text-sm font-bold text-slate-900">
+                Belum ada menu terdaftar
+              </h3>
+              <p className="mx-auto mt-1 max-w-sm text-xs text-slate-500">
+                Tambahkan menu beserta takaran bahan per porsinya agar siap
+                dihitung di Rencana belanja.
+              </p>
+              {ingredients.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setShowCreateForm(true)}
+                  className="mt-4 inline-flex h-10 items-center gap-2 rounded-xl bg-emerald-600 px-4 text-xs font-semibold text-white hover:bg-emerald-700"
+                >
+                  <Plus className="h-4 w-4" aria-hidden="true" />
+                  Buat Menu Pertama
+                </button>
+              )}
+            </div>
+          ) : filteredMenus.length === 0 ? (
+            <div className="p-10 text-center text-xs text-slate-500">
+              Tidak ada menu yang cocok dengan kata kunci &ldquo;{searchQuery}
+              &rdquo;.
+            </div>
+          ) : (
+            <div className="divide-y divide-slate-200">
+              {filteredMenus.map((menu) => (
+                <div
+                  key={menu.id}
+                  className="grid items-start gap-2 p-5 sm:grid-cols-[2fr_3fr] sm:gap-8"
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div>
+                      <h3 className="text-base font-semibold text-slate-900">
+                        {menu.name}
+                      </h3>
+                      {menu.description && (
+                        <p className="mt-0.5 text-xs text-slate-500">
+                          {menu.description}
+                        </p>
+                      )}
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => void handleDeleteMenu(menu.id, menu.name)}
+                      aria-label={`Hapus menu ${menu.name}`}
+                      title="Hapus menu"
+                      className="inline-flex h-9 w-10 shrink-0 items-center justify-center rounded-xl text-slate-400 transition-[background-color,color] duration-150 hover:bg-rose-50 hover:text-rose-600"
                     >
-                      <span>{item.ingredient?.name ?? 'Bahan'}</span>
-                      <span className="tabular-nums font-semibold text-slate-900">
-                        {item.quantity_per_portion}{' '}
-                        {item.ingredient?.unit ?? ''} / porsi
-                      </span>
-                    </li>
-                  ))}
-                </ul>
-              </div>
-            ))}
-          </div>
+                      <Trash2 className="h-4 w-4" aria-hidden="true" />
+                    </button>
+                  </div>
+
+                  <ul className="divide-y divide-slate-100 text-sm">
+                    {menu.recipe_items.map((item) => (
+                      <li
+                        key={item.id}
+                        className="flex items-center justify-between gap-3 py-1.5 text-slate-700"
+                      >
+                        <span>{item.ingredient?.name ?? 'Bahan'}</span>
+                        <span className="tabular-nums font-semibold text-slate-900 text-right">
+                          {item.quantity_per_portion}{' '}
+                          {item.ingredient?.unit ?? ''} / porsi
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
         )}
-      </div>
     </div>
   );
 }

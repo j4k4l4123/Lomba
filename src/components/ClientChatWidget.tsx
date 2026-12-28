@@ -2,7 +2,6 @@
 
 import {
   MessageCircle,
-  Minimize2,
   PlusCircle,
   Radio,
   Send,
@@ -28,6 +27,7 @@ export function ClientChatWidget({
   supabaseConfigured,
   onSessionCreated,
 }: ClientChatWidgetProps) {
+  const dialog = useRef<HTMLDialogElement>(null);
   const [isOpen, setIsOpen] = useState(false);
   const [session, setSession] = useState<ChatSession | null>(null);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
@@ -48,12 +48,7 @@ export function ClientChatWidget({
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
-    if (!isOpen) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setIsOpen(false);
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
+    if (isOpen) dialog.current?.showModal();
   }, [isOpen]);
 
   useEffect(() => {
@@ -101,7 +96,7 @@ export function ClientChatWidget({
 
   useEffect(() => {
     if (isOpen) {
-      messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+      messagesEndRef.current?.scrollIntoView({ block: 'nearest' });
     }
   }, [messages, isOpen]);
 
@@ -229,36 +224,26 @@ export function ClientChatWidget({
   };
 
   return (
-    <div className="fixed right-5 bottom-5 z-40 print:hidden">
-      {!isOpen ? (
-        <button
-          type="button"
-          onClick={() => setIsOpen(true)}
-          className="flex min-h-12 items-center gap-2 rounded-full bg-[#0d211b] px-4 py-3 text-sm font-semibold text-white shadow-lg shadow-slate-950/20 ring-1 ring-white/10 transition-[background-color,transform] duration-150 ease-out hover:bg-emerald-700 active:scale-[0.97]"
-          aria-label="Buka Live Chat Client"
-        >
-          <MessageCircle className="h-5 w-5" />
-          <span>Live Chat</span>
-          {session?.status === 'open' && (
-            <span className="h-2.5 w-2.5 rounded-full bg-amber-300" />
-          )}
-        </button>
-      ) : (
-        <div className="flex h-[480px] w-[350px] max-w-[calc(100vw-2.5rem)] flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl">
+    <>
+      <button type="button" onClick={() => setIsOpen(true)} className="toolbar-button"
+        aria-label="Hubungi tim" aria-haspopup="dialog" title="Hubungi tim">
+        <MessageCircle size={19} aria-hidden="true" />
+        <span className="hidden min-[430px]:inline sm:hidden md:inline">Hubungi tim</span>
+        {session?.status === 'open' && <span className="size-2.5 rounded-full bg-emerald-600" />}
+      </button>
+      <dialog ref={dialog} onClose={() => setIsOpen(false)} aria-label="Hubungi tim FreshFlow"
+        className="fixed inset-0 m-auto h-[38rem] max-h-[92dvh] w-[26rem] max-w-[94vw] rounded-2xl bg-white shadow-2xl backdrop:bg-slate-950/40">
+        <div className="flex h-full flex-col overflow-hidden">
           {/* Header Widget */}
           <div className="flex items-center justify-between bg-emerald-600 px-4 py-3 text-white">
             <div>
-              <h3 className="text-sm font-semibold">Live Chat FreshFlow</h3>
-              <div className="flex items-center gap-1.5 text-[11px] text-emerald-100">
+              <h2 className="text-lg font-semibold">Hubungi tim FreshFlow</h2>
+              {session && <div className="flex items-center gap-1.5 text-xs text-emerald-100">
                 <Radio className="h-3 w-3" />
                 <span>
-                  {session
-                    ? realtimeConnected
-                      ? 'Terhubung real-time'
-                      : 'Sesi aktif'
-                    : 'Hubungi tim kami langsung'}
+                  {realtimeConnected ? 'Terhubung langsung' : 'Sesi aktif'}
                 </span>
-              </div>
+              </div>}
             </div>
 
             <div className="flex items-center gap-1">
@@ -268,20 +253,19 @@ export function ClientChatWidget({
                   onClick={handleResetSession}
                   aria-label="Mulai sesi chat baru"
                   title="Mulai Sesi Baru"
-                  className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-emerald-100 hover:bg-emerald-700 hover:text-white"
+                  className="inline-flex h-10 w-10 items-center justify-center rounded-lg text-emerald-100 hover:bg-emerald-700 hover:text-white"
                 >
                   <PlusCircle className="h-4 w-4" aria-hidden="true" />
                 </button>
               )}
               <button
                 type="button"
-                onClick={() => setIsOpen(false)}
+                onClick={() => dialog.current?.close()}
                 aria-label="Tutup jendela Live Chat"
                 title="Tutup"
-                className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-emerald-100 hover:bg-emerald-700 hover:text-white"
+                className="inline-flex h-10 w-10 items-center justify-center rounded-lg text-emerald-100 hover:bg-emerald-700 hover:text-white"
               >
-                <Minimize2 className="h-4 w-4 sm:hidden" aria-hidden="true" />
-                <X className="hidden h-4 w-4 sm:block" aria-hidden="true" />
+                <X size={18} aria-hidden="true" />
               </button>
             </div>
           </div>
@@ -305,16 +289,16 @@ export function ClientChatWidget({
                 </p>
 
                 {errorMsg && (
-                  <div className="rounded-lg border border-rose-200 bg-rose-50 p-2 text-[11px] text-rose-700">
+                  <div className="rounded-lg border border-rose-200 bg-rose-50 p-2 text-xs text-rose-700">
                     {errorMsg}
                   </div>
                 )}
 
                 <div>
-                  <label className="mb-1 block text-[11px] font-medium text-slate-700">
+                  <label htmlFor="client-clientName" className="mb-1 block text-xs font-medium text-slate-700">
                     Nama Anda *
                   </label>
-                  <input
+                  <input id="client-clientName"
                     type="text"
                     required
                     value={clientName}
@@ -325,10 +309,10 @@ export function ClientChatWidget({
                 </div>
 
                 <div>
-                  <label className="mb-1 block text-[11px] font-medium text-slate-700">
+                  <label htmlFor="client-clientContact" className="mb-1 block text-xs font-medium text-slate-700">
                     Kontak / WhatsApp (Opsional)
                   </label>
-                  <input
+                  <input id="client-clientContact"
                     type="text"
                     value={clientContact}
                     onChange={(e) => setClientContact(e.target.value)}
@@ -338,10 +322,10 @@ export function ClientChatWidget({
                 </div>
 
                 <div>
-                  <label className="mb-1 block text-[11px] font-medium text-slate-700">
+                  <label htmlFor="client-topic" className="mb-1 block text-xs font-medium text-slate-700">
                     Topik
                   </label>
-                  <input
+                  <input id="client-topic"
                     type="text"
                     required
                     value={topic}
@@ -352,10 +336,10 @@ export function ClientChatWidget({
                 </div>
 
                 <div>
-                  <label className="mb-1 block text-[11px] font-medium text-slate-700">
+                  <label htmlFor="client-initialMessage" className="mb-1 block text-xs font-medium text-slate-700">
                     Pesan Awal (Opsional)
                   </label>
-                  <textarea
+                  <textarea id="client-initialMessage"
                     rows={2}
                     value={initialMessage}
                     onChange={(e) => setInitialMessage(e.target.value)}
@@ -376,7 +360,7 @@ export function ClientChatWidget({
           ) : (
             <>
               {/* Info Sesi */}
-              <div className="flex items-center justify-between border-b border-slate-200 bg-slate-50 px-3 py-2 text-[11px]">
+              <div className="flex items-center justify-between border-b border-slate-200 bg-slate-50 px-3 py-2 text-xs">
                 <span className="truncate font-medium text-slate-700">
                   {session.client_name} • {session.topic}
                 </span>
@@ -442,7 +426,7 @@ export function ClientChatWidget({
               </div>
 
               {errorMsg && (
-                <div className="border-t border-rose-200 bg-rose-50 px-3 py-1.5 text-[11px] text-rose-700">
+                <div className="border-t border-rose-200 bg-rose-50 px-3 py-1.5 text-xs text-rose-700">
                   {errorMsg}
                 </div>
               )}
@@ -450,7 +434,7 @@ export function ClientChatWidget({
               {/* Form Kirim Pesan */}
               {session.status === 'closed' ? (
                 <div className="border-t border-slate-200 bg-white p-3 text-center">
-                  <p className="mb-2 text-[11px] text-slate-500">
+                  <p className="mb-2 text-xs text-slate-500">
                     Sesi chat ini telah ditandai selesai oleh tim.
                   </p>
                   <button
@@ -468,6 +452,7 @@ export function ClientChatWidget({
                 >
                   <input
                     type="text"
+                    aria-label="Pesan untuk tim"
                     value={messageInput}
                     onChange={(e) => setMessageInput(e.target.value)}
                     disabled={sending}
@@ -487,7 +472,7 @@ export function ClientChatWidget({
             </>
           )}
         </div>
-      )}
-    </div>
+      </dialog>
+    </>
   );
 }

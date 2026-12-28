@@ -295,15 +295,7 @@ export function LiveChatTab({
     <div className="space-y-4">
       {/* Header Bar */}
       <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white p-4">
-        <div>
-          <h2 className="text-base font-semibold text-slate-900">
-            Inbox Live Chat Client
-          </h2>
-          <p className="text-xs text-slate-500">
-            Hubungkan client dari widget website secara real-time dengan tim
-            admin/gudang.
-          </p>
-        </div>
+        <h2 className="text-lg font-semibold">Percakapan pelanggan</h2>
 
         <div className="flex flex-wrap items-center gap-3">
           <div className="flex items-center gap-2">
@@ -311,7 +303,7 @@ export function LiveChatTab({
               htmlFor="admin-display-name"
               className="text-xs font-medium text-slate-600"
             >
-              Nama Admin:
+              Nama admin
             </label>
             <input
               id="admin-display-name"
@@ -343,13 +335,13 @@ export function LiveChatTab({
             <RefreshCw
               className={`h-3.5 w-3.5 ${loadingSessions ? 'animate-spin' : ''}`}
             />
-            Muat Ulang
+            Perbarui pesan
           </button>
         </div>
       </div>
 
       {errorMsg && (
-        <div className="rounded-xl border border-rose-200 bg-rose-50 p-3 text-xs text-rose-800">
+        <div role="alert" className="rounded-xl border border-rose-200 bg-rose-50 p-3 text-xs text-rose-800">
           <p className="font-medium">{errorMsg}</p>
           {errorMsg.toLowerCase().includes('chat_sessions') && (
             <p className="mt-1 text-rose-700">
@@ -364,15 +356,16 @@ export function LiveChatTab({
       {/* Split Pane: Daftar Sesi & Ruang Chat */}
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
         {/* Sidebar Daftar Sesi */}
-        <div className="flex h-[540px] flex-col rounded-xl border border-slate-200 bg-white lg:col-span-4">
+        <div className="flex max-h-[42dvh] min-h-64 flex-col rounded-xl border border-slate-200 bg-white lg:col-span-4 lg:h-[580px] lg:max-h-none">
           <div className="space-y-2 border-b border-slate-200 p-3">
             <div className="relative">
-              <Search className="pointer-events-none absolute top-2.5 left-2.5 h-3.5 w-3.5 text-slate-400" />
+              <Search className="pointer-events-none absolute top-3.5 left-2.5 h-3.5 w-3.5 text-slate-400" />
               <input
                 type="text"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Cari nama client atau topik..."
+                aria-label="Cari pelanggan atau topik"
+                placeholder="Cari nama atau topik"
                 className="w-full rounded-lg border border-slate-200 py-1.5 pr-3 pl-8 text-xs text-slate-800 focus:border-emerald-500 focus:outline-none"
               />
             </div>
@@ -388,6 +381,7 @@ export function LiveChatTab({
                 <button
                   key={item.key}
                   type="button"
+                  aria-pressed={statusFilter === item.key}
                   onClick={() => setStatusFilter(item.key)}
                   className={`flex-1 rounded-md px-2 py-1 text-xs font-medium transition ${
                     statusFilter === item.key
@@ -405,9 +399,9 @@ export function LiveChatTab({
             {filteredSessions.length === 0 ? (
               <div className="flex h-full flex-col items-center justify-center p-6 text-center text-xs text-slate-500">
                 <MessageSquare className="mb-2 h-8 w-8 text-slate-300" />
-                Belum ada percakapan client.
-                <span className="mt-1 text-[11px] text-slate-400">
-                  Client dapat memulai chat lewat widget di pojok kanan bawah.
+                {sessions.length ? 'Tidak ada percakapan yang cocok.' : 'Belum ada percakapan.'}
+                <span className="mt-1 text-xs text-slate-400">
+                  {sessions.length ? 'Ubah pencarian atau filter.' : 'Pelanggan bisa memilih “Hubungi tim” di bagian atas.'}
                 </span>
               </div>
             ) : (
@@ -427,7 +421,7 @@ export function LiveChatTab({
                         {session.client_name}
                       </p>
                       <span
-                        className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-medium ${
+                        className={`shrink-0 rounded-full px-2 py-0.5 text-xs font-medium ${
                           session.status === 'open'
                             ? 'bg-emerald-100 text-emerald-700'
                             : 'bg-slate-200 text-slate-600'
@@ -439,7 +433,7 @@ export function LiveChatTab({
                     <p className="mt-0.5 truncate text-xs font-medium text-emerald-700">
                       {session.topic}
                     </p>
-                    <div className="mt-1 flex items-center justify-between gap-2 text-[11px] text-slate-500">
+                    <div className="mt-1 flex items-center justify-between gap-2 text-xs text-slate-500">
                       <span className="truncate">
                         {session.last_message?.content ?? 'Belum ada pesan'}
                       </span>
@@ -455,11 +449,11 @@ export function LiveChatTab({
         </div>
 
         {/* Panel Percakapan Aktif */}
-        <div className="flex h-[540px] flex-col rounded-xl border border-slate-200 bg-white lg:col-span-8">
+        <div className={`${selectedSession ? 'flex' : 'hidden lg:flex'} h-[65dvh] flex-col rounded-xl border border-slate-200 bg-white lg:col-span-8 lg:h-[580px]`}>
           {!selectedSession ? (
             <div className="flex h-full flex-col items-center justify-center p-8 text-center text-sm text-slate-500">
               <MessageSquare className="mb-3 h-10 w-10 text-slate-300" />
-              Pilih percakapan client di sebelah kiri untuk mulai membalas.
+              Pilih percakapan untuk membalas pesan.
             </div>
           ) : (
             <>
@@ -471,7 +465,7 @@ export function LiveChatTab({
                       {selectedSession.client_name}
                     </h3>
                     {selectedSession.client_contact && (
-                      <span className="rounded bg-slate-100 px-2 py-0.5 text-[11px] text-slate-600">
+                      <span className="rounded bg-slate-100 px-2 py-0.5 text-xs text-slate-600">
                         {selectedSession.client_contact}
                       </span>
                     )}
@@ -531,7 +525,7 @@ export function LiveChatTab({
                           }`}
                         >
                           <div
-                            className={`mb-1 flex items-center gap-1.5 text-[10px] font-medium ${
+                            className={`mb-1 flex items-center gap-1.5 text-xs font-medium ${
                               isAdmin ? 'text-emerald-100' : 'text-slate-500'
                             }`}
                           >
@@ -562,6 +556,7 @@ export function LiveChatTab({
               >
                 <input
                   type="text"
+                  aria-label="Balasan untuk pelanggan"
                   value={replyText}
                   onChange={(e) => setReplyText(e.target.value)}
                   disabled={selectedSession.status === 'closed' || sending}

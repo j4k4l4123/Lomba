@@ -1,15 +1,117 @@
 @import "tailwindcss";
 
 :root {
-  --background: #f6f7f4;
-  --surface: #ffffff;
-  --surface-subtle: #f1f4ef;
-  --foreground: #0f172a;
-  --muted: #64748b;
-  --sidebar-bg: #0d211b;
-  --sidebar-hover: #16332a;
-  --sidebar-active: #059669;
-  --accent: #059669;
+  --background: #f6f8f6;
+  --foreground: #182722;
+}
+
+@theme {
+  --color-slate-50: #f6f8f7;
+  --color-slate-100: #eff3f1;
+  --color-slate-200: #dce4df;
+  --color-slate-300: #b7c5be;
+  --color-slate-400: #64756f;
+  --color-slate-500: #52645e;
+  --color-slate-600: #455750;
+  --color-slate-700: #33473f;
+  --color-slate-800: #243730;
+  --color-slate-900: #182722;
+  --color-emerald-50: #eaf7ef;
+  --color-emerald-100: #d8f1e3;
+  --color-emerald-600: #087951;
+  --color-emerald-700: #086344;
+  --color-emerald-800: #0c513a;
+  --color-emerald-900: #104534;
+  --color-emerald-950: #0c372b;
+  --color-rose-600: #bb2743;
+  --color-amber-600: #a35405;
+  --text-xs: .875rem;
+  --text-xs--line-height: 1.45;
+  --text-sm: .9375rem;
+  --text-sm--line-height: 1.5;
+  --radius-xl: .625rem;
+}
+
+@layer base {
+  body:has(dialog[open]) { overflow: hidden; }
+  button:enabled, summary { cursor: pointer; }
+  button, input:not([type="checkbox"], [type="radio"]), select {
+    min-height: 2.625rem;
+  }
+  input::placeholder, textarea::placeholder {
+    color: var(--color-slate-500);
+    opacity: 1;
+  }
+  input, textarea, select {
+    min-width: 0;
+    max-width: 100%;
+    accent-color: var(--color-emerald-700);
+  }
+  button, input, select, textarea, summary, [tabindex] {
+    scroll-margin-block: 6rem 1rem;
+  }
+  button svg { flex-shrink: 0; }
+  main, dialog { overflow-wrap: break-word; }
+  main :where(h2, h3, p, td, li), dialog p { overflow-wrap: anywhere; }
+  table { font-variant-numeric: tabular-nums; }
+  th { white-space: nowrap; }
+  .responsive-table { overflow-wrap: anywhere; }
+  :is(h2, h3) { letter-spacing: -.015em; }
+}
+
+/* Preserve a visible keyboard outline even on controls with focus:outline-none. */
+:focus-visible:not([tabindex="-1"]) {
+  outline: 3px solid #157050;
+  outline-offset: 2px;
+  box-shadow: 0 0 0 2px white;
+}
+
+@media (max-width: 40rem) {
+  input:not([type="checkbox"]), select, textarea { font-size: 1rem; }
+  button { min-height: 2.75rem; }
+}
+
+@layer components {
+  .panel {
+    border: 1px solid var(--color-slate-200);
+    border-radius: 1rem;
+    background: white;
+    box-shadow: 0 2px 3px rgb(24 39 34 / 3%);
+  }
+  .toolbar-button {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: .5rem;
+    min-width: 2.75rem;
+    min-height: 2.75rem;
+    padding: .5rem .75rem;
+    border: 1px solid var(--color-slate-200);
+    border-radius: .625rem;
+    background: white;
+    color: var(--color-slate-700);
+    font-size: .9375rem;
+    font-weight: 550;
+    transition: background-color 150ms;
+  }
+  .toolbar-button:hover { background: var(--color-slate-50); }
+  .primary-button {
+    display: inline-flex;
+    min-height: 2.75rem;
+    align-items: center;
+    justify-content: center;
+    gap: .625rem;
+    padding: .625rem 1rem;
+    border-radius: .625rem;
+    color: white;
+    background: var(--color-emerald-700);
+    font-size: .9375rem;
+    font-weight: 600;
+    transition: background-color 150ms, transform 150ms;
+  }
+  .primary-button:hover { background: var(--color-emerald-800); }
+  .primary-button:active { transform: scale(.98); }
+  .primary-button:disabled { opacity: .55; }
 }
 
 @theme inline {
@@ -71,5 +173,33 @@ p {
     animation-iteration-count: 1 !important;
     scroll-behavior: auto !important;
     transition-duration: 0.01ms !important;
+  }
+}
+
+@media screen and (max-width: 75rem) {
+  .responsive-table, .responsive-table tbody, .responsive-table tr {
+    display: block;
+  }
+  .responsive-table thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    clip-path: inset(50%);
+    overflow: hidden;
+  }
+  .responsive-table tr { padding: .75rem 1rem; }
+  .responsive-table td {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 1rem;
+    padding: .375rem 0;
+    text-align: right;
+  }
+  .responsive-table td::before {
+    content: attr(data-label);
+    color: var(--color-slate-600);
+    font-size: var(--text-xs);
+    font-weight: 500;
   }
 }

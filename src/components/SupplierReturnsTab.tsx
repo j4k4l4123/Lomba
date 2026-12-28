@@ -3,18 +3,15 @@
 import {
   AlertCircle,
   ArrowRight,
-  Building2,
   Check,
   ClipboardCopy,
   FileText,
   MessageSquareText,
-  PackageCheck,
   Plus,
   Printer,
   RotateCcw,
   Search,
   Trash2,
-  Truck,
   Wrench,
   X,
 } from 'lucide-react';
@@ -55,6 +52,7 @@ interface SupplierReturnsTabProps {
   referenceDate: string;
   onRefresh: () => Promise<void>;
   initialSubTab?: ReturnsSubTab;
+  initialBatchId?: string;
 }
 
 interface ReturnDraftItem {
@@ -142,6 +140,20 @@ function normalizeWhatsAppPhone(phone?: string | null): string | null {
   return digits;
 }
 
+function draftFromBatch(candidate: ReturnCandidateBatch) {
+  return createEmptyDraftItem({
+    item_category: 'bahan',
+    ingredient_id: candidate.ingredientId,
+    inventory_batch_id: candidate.batchId,
+    item_name: candidate.ingredientName,
+    unit: candidate.unit,
+    quantity: String(candidate.quantity),
+    reason: candidate.suggestedReason,
+    condition_notes: `Kedaluwarsa ${candidate.expiresAt} (${candidate.storageLocation})`,
+    deduct_from_batch: true,
+  });
+}
+
 export function SupplierReturnsTab({
   supabaseConfigured,
   migrationMissing,
@@ -153,6 +165,7 @@ export function SupplierReturnsTab({
   referenceDate,
   onRefresh,
   initialSubTab = 'list',
+  initialBatchId,
 }: SupplierReturnsTabProps) {
   const [subTab, setSubTab] = useState<ReturnsSubTab>(initialSubTab);
 
@@ -164,6 +177,11 @@ export function SupplierReturnsTab({
   const [supAddress, setSupAddress] = useState('');
   const [supSubmitting, setSupSubmitting] = useState(false);
 
+  const candidateBatches = useMemo(
+    () => extractReturnCandidateBatches(auditItems),
+    [auditItems],
+  );
+
   // Form Retur
   const [retSupplierId, setRetSupplierId] = useState('');
   const [retDate, setRetDate] = useState(referenceDate);
@@ -171,9 +189,13 @@ export function SupplierReturnsTab({
     useState<ReturnResolutionType>('penggantian_barang');
   const [retStatus, setRetStatus] = useState<'draft' | 'diajukan'>('diajukan');
   const [retNotes, setRetNotes] = useState('');
-  const [draftItems, setDraftItems] = useState<ReturnDraftItem[]>(() => [
-    createEmptyDraftItem(),
-  ]);
+  const [draftItems, setDraftItems] = useState<ReturnDraftItem[]>(() => {
+    const selected = candidateBatches.find(batch => batch.batchId === initialBatchId);
+    return [selected ? draftFromBatch(selected) : createEmptyDraftItem()];
+  });
+  const remainingBatches = candidateBatches.filter(batch =>
+    !draftItems.some(item => item.inventory_batch_id === batch.batchId),
+  );
   const [retSubmitting, setRetSubmitting] = useState(false);
 
   // Filter & Preview Modal
@@ -208,11 +230,6 @@ export function SupplierReturnsTab({
       : (suppliers[0]?.id ?? '');
 
   const effectiveReturnDate = retDate || referenceDate;
-
-  const candidateBatches = useMemo(
-    () => extractReturnCandidateBatches(auditItems),
-    [auditItems],
-  );
 
   const batchesByIngredient = useMemo(() => {
     const map = new Map<string, InventoryAuditItem['batches']>();
@@ -358,17 +375,7 @@ export function SupplierReturnsTab({
       return;
     }
 
-    const newItem = createEmptyDraftItem({
-      item_category: 'bahan',
-      ingredient_id: candidate.ingredientId,
-      inventory_batch_id: candidate.batchId,
-      item_name: candidate.ingredientName,
-      unit: candidate.unit,
-      quantity: String(candidate.quantity),
-      reason: candidate.suggestedReason,
-      condition_notes: `Batch exp ${candidate.expiresAt} (${candidate.storageLocation})`,
-      deduct_from_batch: true,
-    });
+    const newItem = draftFromBatch(candidate);
 
     setDraftItems((prev) => {
       const hasOnlyBlankRow =
@@ -526,125 +533,46 @@ export function SupplierReturnsTab({
         </div>
       )}
 
-      {/* Summary Cards */}
-      <div
-        className={`grid grid-cols-2 gap-3 lg:grid-cols-4 ${
-          previewReturn ? 'print:hidden' : ''
-        }`}
-      >
-        <div className="rounded-2xl border border-slate-200/80 bg-white p-4 shadow-[0_1px_2px_rgba(15,23,42,0.03)]">
-          <div className="flex items-center justify-between text-xs font-medium text-slate-500">
-            <span>Total Supplier</span>
-            <Building2 className="h-4 w-4 text-emerald-600" aria-hidden="true" />
-          </div>
-          <p className="tabular-nums mt-2 text-2xl font-bold text-slate-900">
-            {suppliers.length}
-          </p>
-        </div>
-
-        <div className="rounded-2xl border border-slate-200/80 bg-white p-4 shadow-[0_1px_2px_rgba(15,23,42,0.03)]">
-          <div className="flex items-center justify-between text-xs font-medium text-slate-500">
-            <span>Retur Diproses</span>
-            <Truck className="h-4 w-4 text-amber-500" aria-hidden="true" />
-          </div>
-          <p className="tabular-nums mt-2 text-2xl font-bold text-amber-600">
-            {returnSummary.activeReturnsCount}
-          </p>
-        </div>
-
-        <div className="rounded-2xl border border-slate-200/80 bg-white p-4 shadow-[0_1px_2px_rgba(15,23,42,0.03)]">
-          <div className="flex items-center justify-between text-xs font-medium text-slate-500">
-            <span>Retur Selesai</span>
-            <PackageCheck className="h-4 w-4 text-emerald-600" aria-hidden="true" />
-          </div>
-          <p className="tabular-nums mt-2 text-2xl font-bold text-emerald-700">
-            {returnSummary.completedReturnsCount}
-          </p>
-        </div>
-
-        <div className="rounded-2xl border border-slate-200/80 bg-white p-4 shadow-[0_1px_2px_rgba(15,23,42,0.03)]">
-          <div className="flex items-center justify-between text-xs font-medium text-slate-500">
-            <span>Estimasi Klaim</span>
-            <RotateCcw className="h-4 w-4 text-sky-600" aria-hidden="true" />
-          </div>
-          <p className="tabular-nums mt-2 text-xl font-bold text-slate-900">
-            {formatRupiah(returnSummary.totalEstimatedClaimValue)}
-          </p>
-          <p className="tabular-nums mt-1 text-[11px] text-slate-500">
-            Bahan: {returnSummary.categoryCounts.bahan} • Barang:{' '}
-            {returnSummary.categoryCounts.barang} • Alat:{' '}
-            {returnSummary.categoryCounts.alat}
-          </p>
-        </div>
-      </div>
-
-      {/* Segmented Sub-Navigation Bar */}
-      <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200/80 bg-white p-2.5 shadow-[0_1px_2px_rgba(15,23,42,0.03)] print:hidden">
-        <div
-          role="tablist"
-          aria-label="Bagian fitur retur supplier"
-          className="flex flex-wrap items-center gap-1 rounded-xl bg-slate-100/90 p-1"
-        >
-          {(
-            [
-              {
-                key: 'list',
-                label: 'Daftar Retur',
-                count: returns.length,
-              },
-              {
-                key: 'create',
-                label: 'Ajukan Retur',
-                count: candidateBatches.length,
-              },
-              {
-                key: 'suppliers',
-                label: 'Master Supplier',
-                count: suppliers.length,
-              },
-            ] as const
-          ).map((tabItem) => {
-            const isActive = subTab === tabItem.key;
-            return (
-              <button
-                key={tabItem.key}
-                type="button"
-                role="tab"
-                aria-selected={isActive}
-                onClick={() => setSubTab(tabItem.key)}
-                className={`inline-flex h-9 items-center gap-2 rounded-lg px-3.5 text-xs font-semibold transition-[background-color,color,box-shadow] duration-150 ${
-                  isActive
-                    ? 'bg-white text-slate-900 shadow-xs'
-                    : 'text-slate-600 hover:text-slate-900'
-                }`}
-              >
-                <span>{tabItem.label}</span>
-                <span
-                  className={`tabular-nums rounded-full px-1.5 py-0.5 text-[10px] font-bold ${
-                    isActive
-                      ? 'bg-emerald-50 text-emerald-700'
-                      : 'bg-slate-200/70 text-slate-600'
-                  }`}
-                >
-                  {tabItem.count}
-                </span>
-              </button>
-            );
-          })}
-        </div>
-
-        {subTab !== 'create' && (
-          <button
-            type="button"
-            onClick={() => setSubTab('create')}
-            disabled={!supabaseConfigured || migrationMissing}
-            className="inline-flex h-10 items-center gap-2 rounded-xl bg-emerald-600 px-4 text-xs font-semibold text-white shadow-xs transition-[background-color,transform] duration-150 hover:bg-emerald-700 active:scale-[0.98] disabled:bg-slate-300"
-          >
-            <Plus className="h-4 w-4" aria-hidden="true" />
-            Ajukan Retur Baru
+      <div role="group" aria-label="Retur dan pemasok" className="flex flex-wrap items-center gap-2 print:hidden">
+        {([
+          ['list', 'Daftar retur'],
+          ['suppliers', 'Pemasok'],
+          ['create', 'Ajukan retur'],
+        ] as const).map(([key, label]) => (
+          <button key={key} type="button" aria-pressed={subTab === key}
+            onClick={() => setSubTab(key)}
+            className="toolbar-button grow px-2 text-xs max-[355px]:px-1 aria-pressed:border-emerald-700 aria-pressed:bg-emerald-700 aria-pressed:text-white sm:grow-0 sm:px-4 sm:text-sm">
+            {label}
           </button>
-        )}
+        ))}
       </div>
+
+      {subTab === 'list' && returns.length > 0 && (
+        <dl className="panel grid grid-cols-2 gap-4 p-5 tabular-nums sm:grid-cols-4 print:hidden">
+          {[
+            ['Pemasok', suppliers.length],
+            ['Retur diproses', returnSummary.activeReturnsCount],
+            ['Retur selesai', returnSummary.completedReturnsCount],
+            ['Estimasi klaim', formatRupiah(returnSummary.totalEstimatedClaimValue)],
+          ].map(([label, value]) => (
+            <div key={label}>
+              <dt className="text-xs text-slate-500">{label}</dt>
+              <dd className="mt-1 text-xl font-semibold">{value}</dd>
+            </div>
+          ))}
+          <div className="col-span-full flex flex-wrap gap-2 text-xs text-slate-600">
+            <dt>Jumlah item</dt>
+            <dd>{returnSummary.categoryCounts.bahan} bahan · {returnSummary.categoryCounts.barang} barang · {returnSummary.categoryCounts.alat} alat</dd>
+          </div>
+        </dl>
+      )}
+
+      {subTab === 'create' && suppliers.length === 0 && !migrationMissing && (
+        <div className="panel flex flex-wrap items-center justify-between gap-3 p-5">
+          <p>Tambahkan pemasok tujuan sebelum membuat retur.</p>
+          <button type="button" className="primary-button" onClick={() => setSubTab('suppliers')}>Tambah pemasok</button>
+        </div>
+      )}
 
       {feedback && (
         <div
@@ -680,8 +608,7 @@ export function SupplierReturnsTab({
               <strong className="tabular-nums">
                 {candidateBatches.length} batch bahan
               </strong>{' '}
-              kedaluwarsa / hampir basi terdeteksi di Audit Gudang dan siap
-              diajukan retur.
+              kedaluwarsa atau mendekati kedaluwarsa. Periksa sebelum mengajukan retur.
             </p>
           </div>
           <button
@@ -689,39 +616,26 @@ export function SupplierReturnsTab({
             onClick={() => setSubTab('create')}
             className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-amber-600 px-3.5 text-xs font-semibold text-white transition-[background-color] duration-150 hover:bg-amber-700"
           >
-            Buka Asisten Retur
+            Periksa batch
             <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
           </button>
         </div>
       )}
 
-      {/* Asisten Kandidat Retur dari Audit Gudang (Tampil saat di tab Ajukan Retur) */}
-      {subTab === 'create' && candidateBatches.length > 0 && (
-        <div className="animate-panel-enter space-y-3 rounded-2xl border border-amber-200 bg-amber-50/70 p-5 shadow-xs">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-2">
-              <AlertCircle className="h-5 w-5 text-amber-600" />
-              <div>
-                <h2 className="text-sm font-semibold text-amber-950">
-                  Asisten Retur: {candidateBatches.length} Batch Bahan Gudang
-                  Perlu Ditindaklanjuti
-                </h2>
-                <p className="text-xs text-amber-800">
-                  Batch kedaluwarsa atau hampir basi dari Audit Gudang dapat
-                  langsung dimasukkan ke form retur di bawah.
-                </p>
-              </div>
-            </div>
-          </div>
-
-          <div className="grid grid-cols-1 gap-2.5 md:grid-cols-2 lg:grid-cols-3">
-            {candidateBatches.map((candidate) => (
+      {subTab === 'create' && suppliers.length > 0 && remainingBatches.length > 0 && (
+        <details className="rounded-xl border border-amber-200 bg-amber-50 p-4"
+          open={!initialBatchId}>
+          <summary className="min-h-10 content-center text-sm font-semibold text-amber-950">
+            {remainingBatches.length} batch bisa ditambahkan ke retur
+          </summary>
+          <div className="mt-3 grid grid-cols-1 gap-2.5 md:grid-cols-2 xl:grid-cols-3">
+            {remainingBatches.map((candidate) => (
               <div
                 key={candidate.batchId}
                 className="flex items-center justify-between gap-3 rounded-lg border border-amber-200 bg-white p-3 text-xs"
               >
                 <div className="min-w-0">
-                  <p className="truncate font-semibold text-slate-900">
+                  <p className="font-semibold text-slate-900">
                     {candidate.ingredientName}
                   </p>
                   <p className="text-slate-600">
@@ -743,14 +657,14 @@ export function SupplierReturnsTab({
                 <button
                   type="button"
                   onClick={() => handleAddCandidateBatch(candidate)}
-                  className="shrink-0 rounded-lg bg-amber-600 px-2.5 py-1.5 text-[11px] font-medium text-white hover:bg-amber-700"
+                  className="shrink-0 rounded-lg bg-amber-600 px-2.5 py-1.5 text-xs font-medium text-white hover:bg-amber-700"
                 >
                   + Retur
                 </button>
               </div>
             ))}
           </div>
-        </div>
+        </details>
       )}
 
       {/* Tab Master Supplier */}
@@ -762,20 +676,19 @@ export function SupplierReturnsTab({
           >
             <div>
               <h2 className="text-base font-bold text-slate-900">
-                Tambah Master Supplier
+                Tambah pemasok
               </h2>
               <p className="text-xs text-slate-500">
-                Kontak supplier tersinkron otomatis antara Retur Supplier dan
-                Fitur Pengaman.
+                Kontak ini juga tersedia di Pengadaan.
               </p>
             </div>
 
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <div className="sm:col-span-2">
-                <label className="mb-1 block text-xs font-medium text-slate-700">
-                  Nama Supplier / Vendor *
+                <label htmlFor="field-supName" className="mb-1 block text-xs font-medium text-slate-700">
+                  Nama pemasok *
                 </label>
-                <input
+                <input id="field-supName"
                   type="text"
                   required
                   value={supName}
@@ -786,10 +699,10 @@ export function SupplierReturnsTab({
               </div>
 
               <div>
-                <label className="mb-1 block text-xs font-medium text-slate-700">
+                <label htmlFor="field-supContact" className="mb-1 block text-xs font-medium text-slate-700">
                   Nama PIC / Sales
                 </label>
-                <input
+                <input id="field-supContact"
                   type="text"
                   value={supContact}
                   onChange={(e) => setSupContact(e.target.value)}
@@ -799,10 +712,10 @@ export function SupplierReturnsTab({
               </div>
 
               <div>
-                <label className="mb-1 block text-xs font-medium text-slate-700">
+                <label htmlFor="field-supPhone" className="mb-1 block text-xs font-medium text-slate-700">
                   No. Telepon / WhatsApp
                 </label>
-                <input
+                <input id="field-supPhone"
                   type="text"
                   value={supPhone}
                   onChange={(e) => setSupPhone(e.target.value)}
@@ -812,10 +725,10 @@ export function SupplierReturnsTab({
               </div>
 
               <div className="sm:col-span-2">
-                <label className="mb-1 block text-xs font-medium text-slate-700">
+                <label htmlFor="field-supEmail" className="mb-1 block text-xs font-medium text-slate-700">
                   Email (Opsional)
                 </label>
-                <input
+                <input id="field-supEmail"
                   type="email"
                   value={supEmail}
                   onChange={(e) => setSupEmail(e.target.value)}
@@ -825,10 +738,10 @@ export function SupplierReturnsTab({
               </div>
 
               <div className="sm:col-span-2">
-                <label className="mb-1 block text-xs font-medium text-slate-700">
+                <label htmlFor="field-supAddress" className="mb-1 block text-xs font-medium text-slate-700">
                   Alamat Gudang / Toko Supplier (Opsional)
                 </label>
-                <input
+                <input id="field-supAddress"
                   type="text"
                   value={supAddress}
                   onChange={(e) => setSupAddress(e.target.value)}
@@ -844,18 +757,18 @@ export function SupplierReturnsTab({
               className="inline-flex w-full items-center justify-center gap-2 rounded-lg bg-slate-900 px-4 py-2 text-sm font-medium text-white hover:bg-slate-800 disabled:opacity-50"
             >
               <Plus className="h-4 w-4" />
-              {supSubmitting ? 'Menyimpan...' : 'Tambah Supplier'}
+              {supSubmitting ? 'Menyimpan...' : 'Simpan pemasok'}
             </button>
           </form>
 
           {/* Daftar Supplier */}
           <div className="lg:col-span-7 rounded-2xl border border-slate-200/80 bg-white p-5 shadow-[0_1px_2px_rgba(15,23,42,0.03)] space-y-3">
             <h3 className="text-xs font-bold uppercase tracking-wide text-slate-500">
-              Supplier Terdaftar ({suppliers.length})
+              Pemasok terdaftar ({suppliers.length})
             </h3>
             {suppliers.length === 0 ? (
               <p className="text-xs text-slate-500">
-                Belum ada supplier terdaftar.
+                Belum ada pemasok terdaftar.
               </p>
             ) : (
               <ul className="divide-y divide-slate-100 max-h-[460px] overflow-y-auto">
@@ -872,7 +785,7 @@ export function SupplierReturnsTab({
                           .join(' • ') || 'Tanpa kontak'}
                       </p>
                       {sup.address && (
-                        <p className="text-[11px] text-slate-400">
+                        <p className="text-xs text-slate-400">
                           {sup.address}
                         </p>
                       )}
@@ -894,7 +807,7 @@ export function SupplierReturnsTab({
       )}
 
       {/* Tab Ajukan Retur */}
-      {subTab === 'create' && (
+      {subTab === 'create' && suppliers.length > 0 && (
         <form
           onSubmit={handleCreateReturn}
           className="animate-panel-enter rounded-2xl border border-slate-200/80 bg-white p-5 shadow-[0_1px_2px_rgba(15,23,42,0.03)] space-y-4"
@@ -902,16 +815,16 @@ export function SupplierReturnsTab({
           <div className="flex flex-wrap items-start justify-between gap-2">
             <div>
               <h2 className="text-base font-bold text-slate-900">
-                Buat Pengajuan Retur ke Supplier
+                Ajukan retur ke pemasok
               </h2>
               <p className="text-xs text-slate-500">
-                Catat retur untuk kategori <strong>Bahan Baku</strong>,{' '}
-                <strong>Barang / Kemasan</strong>, maupun{' '}
-                <strong>Alat / Peralatan</strong>.
+                {draftItems.some(item => item.inventory_batch_id)
+                  ? 'Periksa pemasok, jumlah, dan pilihan pengurangan stok sebelum mengirim.'
+                  : 'Tambahkan bahan, barang, atau alat yang akan dikembalikan.'}
               </p>
             </div>
             <div className="rounded-xl bg-slate-50 px-3.5 py-2 text-right ring-1 ring-inset ring-slate-200/70">
-              <p className="text-[11px] text-slate-500">Estimasi Klaim</p>
+              <p className="text-xs text-slate-500">Estimasi Klaim</p>
               <p className="tabular-nums text-sm font-bold text-slate-900">
                 {formatRupiah(draftEstimatedTotal)}
               </p>
@@ -920,10 +833,10 @@ export function SupplierReturnsTab({
 
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <div>
-              <label className="mb-1 block text-xs font-medium text-slate-700">
-                Supplier Tujuan *
+              <label htmlFor="field-activeSupplierId" className="mb-1 block text-xs font-medium text-slate-700">
+                Pemasok tujuan *
               </label>
-              <select
+              <select id="field-activeSupplierId"
                 value={activeSupplierId}
                 onChange={(e) => setRetSupplierId(e.target.value)}
                 disabled={suppliers.length === 0}
@@ -942,10 +855,10 @@ export function SupplierReturnsTab({
             </div>
 
             <div>
-              <label className="mb-1 block text-xs font-medium text-slate-700">
+              <label htmlFor="field-effectiveReturnDate" className="mb-1 block text-xs font-medium text-slate-700">
                 Tanggal Retur *
               </label>
-              <input
+              <input id="field-effectiveReturnDate"
                 type="date"
                 required
                 value={effectiveReturnDate}
@@ -955,10 +868,10 @@ export function SupplierReturnsTab({
             </div>
 
             <div>
-              <label className="mb-1 block text-xs font-medium text-slate-700">
+              <label htmlFor="field-retResolution" className="mb-1 block text-xs font-medium text-slate-700">
                 Resolusi yang Diharapkan
               </label>
-              <select
+              <select id="field-retResolution"
                 value={retResolution}
                 onChange={(e) =>
                   setRetResolution(e.target.value as ReturnResolutionType)
@@ -976,10 +889,10 @@ export function SupplierReturnsTab({
             </div>
 
             <div>
-              <label className="mb-1 block text-xs font-medium text-slate-700">
+              <label htmlFor="field-retStatus" className="mb-1 block text-xs font-medium text-slate-700">
                 Status Awal Dokumen
               </label>
-              <select
+              <select id="field-retStatus"
                 value={retStatus}
                 onChange={(e) =>
                   setRetStatus(e.target.value as 'draft' | 'diajukan')
@@ -1043,10 +956,10 @@ export function SupplierReturnsTab({
                     <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-12">
                       {/* Kategori */}
                       <div className="sm:col-span-4">
-                        <label className="mb-1 block text-[11px] font-medium text-slate-600">
+                        <label htmlFor={`ret-${item.localId}-item_category`} className="mb-1 block text-xs font-medium text-slate-600">
                           Kategori *
                         </label>
-                        <select
+                        <select id={`ret-${item.localId}-item_category`}
                           value={item.item_category}
                           onChange={(e) => {
                             const nextCat = e.target.value as ReturnItemCategory;
@@ -1082,10 +995,10 @@ export function SupplierReturnsTab({
                       {/* Pilih Master Bahan jika kategori bahan */}
                       {item.item_category === 'bahan' && (
                         <div className="sm:col-span-8">
-                          <label className="mb-1 block text-[11px] font-medium text-slate-600">
+                          <label htmlFor={`ret-${item.localId}-ingredient_id`} className="mb-1 block text-xs font-medium text-slate-600">
                             Ambil dari Master Bahan (Opsional)
                           </label>
-                          <select
+                          <select id={`ret-${item.localId}-ingredient_id`}
                             value={item.ingredient_id}
                             onChange={(e) => {
                               const ingId = e.target.value;
@@ -1126,10 +1039,10 @@ export function SupplierReturnsTab({
                             : 'sm:col-span-8'
                         }
                       >
-                        <label className="mb-1 block text-[11px] font-medium text-slate-600">
+                        <label htmlFor={`ret-${item.localId}-item_name`} className="mb-1 block text-xs font-medium text-slate-600">
                           Nama {RETURN_CATEGORY_LABELS[item.item_category]} *
                         </label>
-                        <input
+                        <input id={`ret-${item.localId}-item_name`}
                           type="text"
                           required
                           value={item.item_name}
@@ -1151,10 +1064,10 @@ export function SupplierReturnsTab({
 
                       {/* Jumlah & Satuan */}
                       <div className="sm:col-span-3">
-                        <label className="mb-1 block text-[11px] font-medium text-slate-600">
+                        <label htmlFor={`ret-${item.localId}-quantity`} className="mb-1 block text-xs font-medium text-slate-600">
                           Jumlah *
                         </label>
-                        <input
+                        <input id={`ret-${item.localId}-quantity`}
                           type="number"
                           min="0.001"
                           step="0.001"
@@ -1171,10 +1084,10 @@ export function SupplierReturnsTab({
                       </div>
 
                       <div className="sm:col-span-3">
-                        <label className="mb-1 block text-[11px] font-medium text-slate-600">
+                        <label htmlFor={`ret-${item.localId}-unit`} className="mb-1 block text-xs font-medium text-slate-600">
                           Satuan *
                         </label>
-                        <input
+                        <input id={`ret-${item.localId}-unit`}
                           type="text"
                           required
                           value={item.unit}
@@ -1190,10 +1103,10 @@ export function SupplierReturnsTab({
 
                       {/* Alasan Retur */}
                       <div className="sm:col-span-6">
-                        <label className="mb-1 block text-[11px] font-medium text-slate-600">
+                        <label htmlFor={`ret-${item.localId}-reason`} className="mb-1 block text-xs font-medium text-slate-600">
                           Alasan Retur *
                         </label>
-                        <select
+                        <select id={`ret-${item.localId}-reason`}
                           value={item.reason}
                           onChange={(e) =>
                             updateDraftItem(item.localId, {
@@ -1214,10 +1127,10 @@ export function SupplierReturnsTab({
 
                       {/* Estimasi Harga Satuan */}
                       <div className="sm:col-span-6">
-                        <label className="mb-1 block text-[11px] font-medium text-slate-600">
+                        <label htmlFor={`ret-${item.localId}-unit_price`} className="mb-1 block text-xs font-medium text-slate-600">
                           Estimasi Harga Satuan (Rp)
                         </label>
-                        <input
+                        <input id={`ret-${item.localId}-unit_price`}
                           type="number"
                           min="0"
                           step="100"
@@ -1237,10 +1150,10 @@ export function SupplierReturnsTab({
                           <div className="sm:col-span-12 rounded-md border border-slate-200 bg-white p-2.5 space-y-2">
                             <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 sm:items-center">
                               <div>
-                                <label className="mb-1 block text-[11px] font-medium text-slate-600">
+                                <label htmlFor={`ret-${item.localId}-inventory_batch_id`} className="mb-1 block text-xs font-medium text-slate-600">
                                   Tautkan Batch Gudang (Opsional)
                                 </label>
-                                <select
+                                <select id={`ret-${item.localId}-inventory_batch_id`}
                                   value={item.inventory_batch_id}
                                   onChange={(e) => {
                                     const bId = e.target.value;
@@ -1291,10 +1204,10 @@ export function SupplierReturnsTab({
 
                       {/* Catatan Kondisi */}
                       <div className="sm:col-span-12">
-                        <label className="mb-1 block text-[11px] font-medium text-slate-600">
+                        <label htmlFor={`ret-${item.localId}-condition_notes`} className="mb-1 block text-xs font-medium text-slate-600">
                           Catatan Kondisi / Nomor Seri / Bukti Kerusakan
                         </label>
-                        <input
+                        <input id={`ret-${item.localId}-condition_notes`}
                           type="text"
                           value={item.condition_notes}
                           onChange={(e) =>
@@ -1314,10 +1227,10 @@ export function SupplierReturnsTab({
           </div>
 
           <div>
-            <label className="mb-1 block text-xs font-medium text-slate-700">
+            <label htmlFor="field-retNotes" className="mb-1 block text-xs font-medium text-slate-700">
               Catatan Umum Retur (Opsional)
             </label>
-            <input
+            <input id="field-retNotes"
               type="text"
               value={retNotes}
               onChange={(e) => setRetNotes(e.target.value)}
@@ -1352,7 +1265,7 @@ export function SupplierReturnsTab({
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 px-5 py-4">
           <div>
             <h2 className="text-base font-semibold text-slate-900">
-              Daftar &amp; Pelacakan Retur ke Supplier
+              Riwayat retur
             </h2>
             <p className="text-xs text-slate-500">
               Kelola status retur, salin pesan koordinasi WhatsApp/Email, dan
@@ -1360,16 +1273,16 @@ export function SupplierReturnsTab({
             </p>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="grid w-full grid-cols-1 items-center gap-2 sm:grid-cols-[1fr_auto_auto]">
             <div className="relative">
-              <Search className="pointer-events-none absolute left-2.5 top-2 h-3.5 w-3.5 text-slate-400" />
+              <Search className="pointer-events-none absolute left-2.5 top-3.5 h-3.5 w-3.5 text-slate-400" />
               <input
                 type="text"
                 aria-label="Cari dokumen retur berdasarkan nomor, supplier, atau item"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Cari no. retur / supplier / item..."
-                className="rounded-lg border border-slate-300 pl-8 pr-3 py-1.5 text-xs focus:border-emerald-500 focus:outline-none"
+                placeholder="Cari nomor atau pemasok"
+                className="w-full rounded-lg border border-slate-300 pl-8 pr-3 py-1.5 text-xs focus:border-emerald-500 focus:outline-none"
               />
             </div>
 
@@ -1388,6 +1301,7 @@ export function SupplierReturnsTab({
             </select>
 
             <select
+              aria-label="Filter status retur"
               value={filterStatus}
               onChange={(e) =>
                 setFilterStatus(
@@ -1412,11 +1326,10 @@ export function SupplierReturnsTab({
           <div className="p-10 text-center">
             <Wrench className="mx-auto h-10 w-10 text-slate-300" />
             <h3 className="mt-3 text-sm font-medium text-slate-900">
-              Belum ada dokumen retur
+              {returns.length ? 'Tidak ada retur yang cocok' : 'Belum ada dokumen retur'}
             </h3>
             <p className="mt-1 text-xs text-slate-500">
-              Buat pengajuan retur barang, bahan, atau alat di form atas untuk
-              mulai melacak klaim ke supplier.
+              {returns.length ? 'Ubah filter atau kata kunci pencarian.' : 'Pilih “Ajukan retur” untuk membuat dokumen pertama.'}
             </p>
           </div>
         ) : (
@@ -1439,7 +1352,7 @@ export function SupplierReturnsTab({
                         >
                           {badge.label}
                         </span>
-                        <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-[11px] font-medium text-slate-600">
+                        <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-medium text-slate-600">
                           {RETURN_RESOLUTION_LABELS[ret.resolution_type]}
                         </span>
                       </div>
@@ -1461,7 +1374,7 @@ export function SupplierReturnsTab({
                     <div className="flex flex-wrap items-center gap-2">
                       {ret.totalEstimatedValue > 0 && (
                         <div className="mr-2 text-right">
-                          <p className="text-[11px] text-slate-500">
+                          <p className="text-xs text-slate-500">
                             Estimasi Klaim
                           </p>
                           <p className="text-sm font-semibold text-slate-900">
@@ -1524,7 +1437,7 @@ export function SupplierReturnsTab({
 
                   {/* Tabel Item Retur */}
                   <div className="overflow-x-auto rounded-lg border border-slate-200">
-                    <table className="w-full text-left text-xs">
+                    <table className="responsive-table w-full text-left text-xs">
                       <thead className="bg-slate-50 text-slate-600">
                         <tr>
                           <th className="px-3 py-2 font-medium">Kategori</th>
@@ -1542,31 +1455,31 @@ export function SupplierReturnsTab({
                       <tbody className="divide-y divide-slate-100">
                         {ret.items.map((item) => (
                           <tr key={item.id}>
-                            <td className="px-3 py-2">
+                            <td data-label="Kategori" className="px-3 py-2">
                               <span
-                                className={`inline-flex rounded-full px-2 py-0.5 text-[11px] font-medium ring-1 ring-inset ${CATEGORY_BADGE[item.item_category]}`}
+                                className={`inline-flex rounded-full px-2 py-0.5 text-xs font-medium ring-1 ring-inset ${CATEGORY_BADGE[item.item_category]}`}
                               >
                                 {RETURN_CATEGORY_LABELS[item.item_category]}
                               </span>
                             </td>
-                            <td className="px-3 py-2 font-medium text-slate-900">
+                            <td data-label="Nama item" className="px-3 py-2 font-medium text-slate-900">
                               {item.item_name}
                               {item.deducted_from_batch && (
-                                <span className="ml-1.5 rounded bg-emerald-50 px-1.5 py-0.5 text-[10px] font-normal text-emerald-700">
+                                <span className="ml-1.5 rounded bg-emerald-50 px-1.5 py-0.5 text-xs font-normal text-emerald-700">
                                   Stok gudang dikurangi
                                 </span>
                               )}
                             </td>
-                            <td className="px-3 py-2 text-slate-700">
+                            <td data-label="Jumlah" className="px-3 py-2 text-slate-700">
                               {item.quantity} {item.unit}
                             </td>
-                            <td className="px-3 py-2 text-slate-600">
+                            <td data-label="Alasan" className="px-3 py-2 text-slate-600">
                               {RETURN_REASON_LABELS[item.reason]}
                             </td>
-                            <td className="px-3 py-2 text-slate-500">
+                            <td data-label="Catatan" className="px-3 py-2 text-slate-500">
                               {item.condition_notes || '—'}
                             </td>
-                            <td className="px-3 py-2 text-right font-medium text-slate-900">
+                            <td data-label="Subtotal" className="px-3 py-2 text-right font-medium text-slate-900">
                               {item.unit_price > 0
                                 ? formatRupiah(item.quantity * item.unit_price)
                                 : '—'}
@@ -1580,7 +1493,7 @@ export function SupplierReturnsTab({
                   {/* Status Workflow Action Bar */}
                   {nextStatuses.length > 0 && (
                     <div className="flex flex-wrap items-center gap-2 pt-1">
-                      <span className="text-[11px] font-medium text-slate-500">
+                      <span className="text-xs font-medium text-slate-500">
                         Tindak lanjut status:
                       </span>
                       {nextStatuses.map((nextSt) => (
@@ -1588,7 +1501,7 @@ export function SupplierReturnsTab({
                           key={nextSt}
                           type="button"
                           onClick={() => handleUpdateStatus(ret.id, nextSt)}
-                          className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-[11px] font-medium ring-1 ring-inset transition ${
+                          className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-xs font-medium ring-1 ring-inset transition ${
                             nextSt === 'ditolak'
                               ? 'bg-rose-50 text-rose-700 ring-rose-200 hover:bg-rose-100'
                               : nextSt === 'selesai'
@@ -1674,7 +1587,7 @@ export function SupplierReturnsTab({
               </div>
 
               <div className="overflow-x-auto rounded-lg border border-slate-200">
-                <table className="w-full text-left text-xs">
+                <table className="responsive-table w-full text-left text-xs">
                   <thead className="bg-slate-50 text-slate-600">
                     <tr>
                       <th className="px-3 py-2 font-medium">Kategori</th>
@@ -1687,22 +1600,22 @@ export function SupplierReturnsTab({
                   <tbody className="divide-y divide-slate-100">
                     {previewReturn.items.map((item) => (
                       <tr key={item.id}>
-                        <td className="px-3 py-2">
+                        <td data-label="Kategori" className="px-3 py-2">
                           {RETURN_CATEGORY_LABELS[item.item_category]}
                         </td>
-                        <td className="px-3 py-2 font-medium">
+                        <td data-label="Item" className="px-3 py-2 font-medium">
                           {item.item_name}
                           {item.condition_notes
                             ? ` (${item.condition_notes})`
                             : ''}
                         </td>
-                        <td className="px-3 py-2">
+                        <td data-label="Jumlah" className="px-3 py-2">
                           {item.quantity} {item.unit}
                         </td>
-                        <td className="px-3 py-2">
+                        <td data-label="Alasan" className="px-3 py-2">
                           {RETURN_REASON_LABELS[item.reason]}
                         </td>
-                        <td className="px-3 py-2 text-right">
+                        <td data-label="Nilai" className="px-3 py-2 text-right">
                           {item.unit_price > 0
                             ? formatRupiah(item.quantity * item.unit_price)
                             : '—'}
@@ -1734,7 +1647,7 @@ export function SupplierReturnsTab({
             {/* Draf Pesan Siap Kirim */}
             <div className="space-y-2 print:hidden">
               <div className="flex items-center justify-between">
-                <label className="text-xs font-semibold text-slate-700">
+                <label htmlFor="return-message" className="text-xs font-semibold text-slate-700">
                   Draf Pesan WhatsApp / Email ke Supplier
                 </label>
                 <button
@@ -1755,7 +1668,7 @@ export function SupplierReturnsTab({
                   )}
                 </button>
               </div>
-              <textarea
+              <textarea id="return-message"
                 readOnly
                 rows={9}
                 value={buildSupplierReturnMessage(previewReturn)}

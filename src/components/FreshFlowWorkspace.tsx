@@ -1,6 +1,6 @@
 'use client';
 
-import { Calendar, Menu as MenuIcon, RefreshCw } from 'lucide-react';
+import { Menu as MenuIcon, RefreshCw } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type {
   ChatSessionWithPreview,
@@ -23,14 +23,11 @@ import {
 import { RecipesTab } from './RecipesTab';
 import { SafetyGuardsTab } from './SafetyGuardsTab';
 import { SupplierReturnsTab } from './SupplierReturnsTab';
-import {
-  WarehouseAuditTab,
-  type AuditStatusFilter,
-} from './WarehouseAuditTab';
+import { WarehouseAuditTab } from './WarehouseAuditTab';
+import { matchesAuditFilter } from '@/lib/domain/audit-filters';
 import {
   TAB_META,
   WorkspaceSidebar,
-  type WorkspaceTabKey,
 } from './WorkspaceSidebar';
 
 const EMPTY_RETURN_SUMMARY: SupplierReturnSummary = {
@@ -68,27 +65,16 @@ function getTodayIso(): string {
 }
 
 export function FreshFlowWorkspace() {
-  const [activeTab, setActiveTab] = useState<WorkspaceTabKey>('overview');
+  const [target, setTarget] = useState<OverviewNavigateTarget>({ tab: 'overview' });
+  const activeTab = target.tab;
+  const titleRef = useRef<HTMLHeadingElement>(null);
   const [mobileMenuOpen, setMobileMenuOpen] = useState<boolean>(false);
   const [referenceDate, setReferenceDate] = useState<string>('');
   const [supabaseConfigured, setSupabaseConfigured] = useState<boolean>(false);
   const [loading, setLoading] = useState<boolean>(true);
   const [loadError, setLoadError] = useState<string | null>(null);
 
-  // Deep-link states with version tokens so user clicks inside tabs never get overwritten by refreshes
-  const [auditFilterIntent, setAuditFilterIntent] = useState<{
-    filter: AuditStatusFilter;
-    version: number;
-  }>({ filter: 'all', version: 0 });
-  const [safetySectionIntent, setSafetySectionIntent] = useState<{
-    section: 'price' | 'fallback' | 'anomaly' | 'reminders';
-    version: number;
-  }>({ section: 'price', version: 0 });
-  const [returnsSubTabIntent, setReturnsSubTabIntent] = useState<{
-    subTab: 'list' | 'create' | 'suppliers';
-    version: number;
-  }>({ subTab: 'list', version: 0 });
-
+  const [unavailable, setUnavailable] = useState<string[]>([]);
   const [ingredients, setIngredients] = useState<Ingredient[]>([]);
   const [auditItems, setAuditItems] = useState<InventoryAuditItem[]>([]);
   const [summary, setSummary] = useState<InventoryAuditSummary>({
@@ -113,24 +99,18 @@ export function FreshFlowWorkspace() {
   const lastFetchedDateRef = useRef<string | null>(null);
   const requestIdRef = useRef<number>(0);
 
-  // Close mobile drawer on Escape
-  useEffect(() => {
-    if (!mobileMenuOpen) return;
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') setMobileMenuOpen(false);
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [mobileMenuOpen]);
-
   const fetchWorkspaceData = useCallback(async (dateToAudit: string) => {
     const statusRes = await fetch('/api/status');
     const statusJson = await statusRes.json();
+    if (!statusRes.ok || typeof statusJson?.data?.configured !== 'boolean') {
+      throw new Error('Status koneksi belum tersedia.');
+    }
     const isConfigured = Boolean(statusJson?.data?.configured);
 
     if (!isConfigured) {
       return {
         isConfigured: false,
+        unavailable: [],
         ingredients: [] as Ingredient[],
         auditItems: [] as InventoryAuditItem[],
         summary: {
@@ -158,8 +138,8 @@ export function FreshFlowWorkspace() {
         fetch('/api/menus'),
         fetch('/api/suppliers'),
         fetch('/api/returns'),
-        fetch(`/api/safety-guards?date=${encodeURIComponent(dateToAudit)}`),
-        fetch('/api/chat/sessions'),
+        fetch(`/api/safety-guards?date=${encodeURIComponent(dateToAudit)}`).catch(() => null),
+        fetch('/api/chat/sessions').catch(() => null),
       ]);
 
     const [
@@ -176,8 +156,8 @@ export function FreshFlowWorkspace() {
       menuRes.json(),
       supRes.json(),
       retRes.json(),
-      safetyRes.json().catch(() => ({ success: false })),
-      chatRes.json().catch(() => ({ success: false })),
+      safetyRes?.json().catch(() => ({ success: false })),
+      chatRes?.json().catch(() => ({ success: false })),
     ]);
 
     if (!ingRes.ok || !ingJson.success) {
@@ -201,8 +181,10 @@ export function FreshFlowWorkspace() {
       throw new Error(retJson.error ?? 'Gagal memuat data retur supplier.');
     }
 
+    const unavailable: string[] = [];
+    if (migrationMissing) unavailable.push('Retur & pemasok');
     let nextSafetyDigest = EMPTY_SAFETY_DIGEST;
-    if (safetyRes.ok && safetyJson?.success && safetyJson.data) {
+    if (safetyRes?.ok && safetyJson?.success && safetyJson.data) {
       const sData = safetyJson.data;
       const suppliersList = Array.isArray(sData.suppliers)
         ? sData.suppliers
@@ -230,17 +212,22 @@ export function FreshFlowWorkspace() {
           (po: { status?: string }) => po.status === 'pending_approval',
         ).length,
       };
+    } else {
+      unavailable.push('Pengadaan');
     }
 
     let nextOpenChatCount = 0;
-    if (chatRes.ok && chatJson?.success && Array.isArray(chatJson.data)) {
+    if (chatRes?.ok && chatJson?.success && Array.isArray(chatJson.data)) {
       nextOpenChatCount = (chatJson.data as ChatSessionWithPreview[]).filter(
         (session) => session.status === 'open',
       ).length;
+    } else {
+      unavailable.push('Pesan masuk');
     }
 
     return {
       isConfigured: true,
+      unavailable,
       ingredients: ingJson.data as Ingredient[],
       auditItems: auditJson.data.items as InventoryAuditItem[],
       summary: auditJson.data.summary as InventoryAuditSummary,
@@ -268,7 +255,9 @@ export function FreshFlowWorkspace() {
       const next = await fetchWorkspaceData(targetDate);
       if (reqId !== requestIdRef.current) return;
       lastFetchedDateRef.current = targetDate;
+      if (!referenceDate) setReferenceDate(targetDate);
       setSupabaseConfigured(next.isConfigured);
+      setUnavailable(next.unavailable);
       setIngredients(next.ingredients);
       setAuditItems(next.auditItems);
       setSummary(next.summary);
@@ -294,10 +283,11 @@ export function FreshFlowWorkspace() {
   }, [fetchWorkspaceData, referenceDate]);
 
   const handleReferenceDateChange = useCallback((nextDate: string) => {
+    if (!nextDate || nextDate === referenceDate) return;
     lastFetchedDateRef.current = null;
     setLoading(true);
     setReferenceDate(nextDate);
-  }, []);
+  }, [referenceDate]);
 
   useEffect(() => {
     const targetDate = referenceDate || getTodayIso();
@@ -315,6 +305,7 @@ export function FreshFlowWorkspace() {
           setReferenceDate(targetDate);
         }
         setSupabaseConfigured(next.isConfigured);
+        setUnavailable(next.unavailable);
         setIngredients(next.ingredients);
         setAuditItems(next.auditItems);
         setSummary(next.summary);
@@ -347,271 +338,199 @@ export function FreshFlowWorkspace() {
     };
   }, [fetchWorkspaceData, referenceDate]);
 
-  const handleNavigate = useCallback((target: OverviewNavigateTarget) => {
-    if (target.auditFilter) {
-      setAuditFilterIntent((prev) => ({
-        filter: target.auditFilter!,
-        version: prev.version + 1,
-      }));
-    }
-    if (target.safetySection) {
-      setSafetySectionIntent((prev) => ({
-        section: target.safetySection!,
-        version: prev.version + 1,
-      }));
-    }
-    if (target.returnsSubTab) {
-      setReturnsSubTabIntent((prev) => ({
-        subTab: target.returnsSubTab!,
-        version: prev.version + 1,
-      }));
-    }
-    setActiveTab(target.tab);
+  const handleNavigate = useCallback((next: OverviewNavigateTarget) => {
+    setTarget(next);
     setMobileMenuOpen(false);
-    const prefersReduced = window.matchMedia(
-      '(prefers-reduced-motion: reduce)',
-    ).matches;
-    window.scrollTo({ top: 0, behavior: prefersReduced ? 'auto' : 'smooth' });
+    requestAnimationFrame(() => {
+      titleRef.current?.focus({ preventScroll: true });
+      window.scrollTo(0, 0);
+    });
   }, []);
 
-  const handleSidebarSelectTab = useCallback(
-    (tab: WorkspaceTabKey) => {
-      if (tab === 'audit') {
-        handleNavigate({ tab: 'audit', auditFilter: 'all' });
-        return;
-      }
-      setActiveTab(tab);
-    },
-    [handleNavigate],
-  );
-
-  const activeMeta = TAB_META[activeTab];
   const badges = {
-    auditUrgent: auditItems.filter((item) => item.status !== 'aman').length,
-    recipesTotal: menus.length,
-    safetyAlerts:
-      safetyDigest.spikeAlertCount + safetyDigest.dueReminderCount,
-    activeReturns: returnSummary.activeReturnsCount,
-    openChats: openChatCount,
+    audit: {
+      count: auditItems.filter(item => !matchesAuditFilter(item, 'aman')).length,
+      label: 'bahan perlu perhatian',
+    },
+    safety: {
+      count: safetyDigest.spikeAlertCount + safetyDigest.dueReminderCount,
+      label: 'peringatan',
+    },
+    returns: { count: returnSummary.activeReturnsCount, label: 'retur aktif' },
+    chat: { count: openChatCount, label: 'percakapan terbuka' },
   };
+  const currentDate = summary.referenceDate === referenceDate;
 
   return (
-    <div className="flex min-h-screen w-full overflow-x-clip bg-[#f6f7f4]">
-      {/* Left Navigation Sidebar */}
+    <div className="flex min-h-screen w-full">
       <WorkspaceSidebar
         activeTab={activeTab}
-        onSelectTab={handleSidebarSelectTab}
-        badges={badges}
+        onSelectTab={tab => handleNavigate({ tab })}
+        badges={supabaseConfigured && currentDate ? badges : {}}
         mobileOpen={mobileMenuOpen}
         onCloseMobile={() => setMobileMenuOpen(false)}
       />
 
-      {/* Right Main Workspace */}
-      <div className="flex min-w-0 w-full flex-1 flex-col">
-        {/* Sticky Contextual Topbar */}
-        <header className="sticky top-0 z-30 border-b border-slate-200/80 bg-white/90 backdrop-blur-md print:hidden">
-          <div className="mx-auto flex w-full max-w-6xl flex-col gap-3 px-4 py-3.5 sm:flex-row sm:items-center sm:justify-between sm:px-6">
-            <div className="flex min-w-0 items-center gap-3">
-              <button
-                type="button"
-                onClick={() => setMobileMenuOpen(true)}
-                aria-label="Buka menu navigasi"
-                className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-slate-200 bg-white text-slate-700 transition-[background-color] duration-150 hover:bg-slate-50 lg:hidden"
-              >
-                <MenuIcon className="h-5 w-5" aria-hidden="true" />
-              </button>
-              <div className="min-w-0 flex-1">
-                <h1 className="truncate text-lg font-bold tracking-tight text-slate-900">
-                  {activeMeta.title}
-                </h1>
-                <p className="text-xs text-slate-500 sm:truncate">
-                  {activeMeta.subtitle}
-                </p>
-              </div>
-            </div>
-
-            <div className="flex items-center gap-2.5">
-              <div className="flex items-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50/80 px-2.5 py-1.5 focus-within:border-emerald-500 focus-within:ring-2 focus-within:ring-emerald-500/20">
-                <Calendar
-                  className="h-3.5 w-3.5 shrink-0 text-slate-500"
-                  aria-hidden="true"
-                />
-                <label
-                  htmlFor="global-audit-date"
-                  className="hidden text-xs font-medium text-slate-500 sm:inline"
-                >
-                  Tanggal:
-                </label>
-                <input
-                  id="global-audit-date"
-                  type="date"
-                  value={referenceDate}
-                  onChange={(e) => handleReferenceDateChange(e.target.value)}
-                  className="tabular-nums bg-transparent text-xs font-semibold text-slate-800 focus:outline-none"
-                />
-              </div>
-
-              <button
-                type="button"
-                onClick={() => void loadWorkspaceData()}
-                disabled={loading}
-                aria-label="Muat ulang seluruh data"
-                className="inline-flex h-10 items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 text-xs font-semibold text-slate-700 transition-[background-color,border-color,transform] duration-150 hover:border-slate-300 hover:bg-slate-50 active:scale-[0.98] disabled:opacity-50"
-              >
-                <RefreshCw
-                  className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`}
-                  aria-hidden="true"
-                />
-                <span className="hidden sm:inline">Muat Ulang</span>
+      <div className="min-w-0 flex-1">
+        <header className="border-b border-slate-200 bg-white sm:sticky sm:top-0 sm:z-30 print:hidden">
+          <div className="mx-auto flex min-h-20 max-w-7xl flex-wrap items-center gap-x-2 gap-y-1 px-4 py-2 sm:px-6 xl:px-10">
+            <button type="button" onClick={() => setMobileMenuOpen(true)}
+              aria-expanded={mobileMenuOpen} aria-label="Buka menu navigasi"
+              className="-ml-2 grid size-11 place-items-center rounded-lg hover:bg-slate-100 lg:hidden">
+              <MenuIcon size={23} aria-hidden="true" />
+            </button>
+            <h1 ref={titleRef} tabIndex={-1}
+              className="mr-auto text-xl font-bold tracking-tight outline-none sm:text-2xl">
+              {TAB_META[activeTab].title}
+            </h1>
+            <div className="order-last flex w-full items-center gap-2 sm:order-none sm:w-auto">
+              <label className="toolbar-button h-11 flex-1 cursor-pointer justify-between py-0 focus-within:border-emerald-700">
+                <span className="text-xs text-slate-500 max-[355px]:sr-only sm:sr-only xl:not-sr-only">Tanggal audit</span>
+                <input id="global-audit-date" type="date" value={referenceDate}
+                  onChange={e => handleReferenceDateChange(e.target.value)}
+                  className="min-h-0 bg-transparent py-2 text-sm font-semibold tabular-nums" />
+              </label>
+              <button type="button" onClick={() => void loadWorkspaceData()} disabled={loading}
+                aria-label="Muat ulang seluruh data" title="Muat ulang seluruh data"
+                className="toolbar-button disabled:opacity-50">
+                <RefreshCw size={18} className={loading ? 'animate-spin' : ''} aria-hidden="true" />
               </button>
             </div>
+            <ClientChatWidget supabaseConfigured={supabaseConfigured}
+              onSessionCreated={() => void loadWorkspaceData()} />
           </div>
         </header>
-
-        {/* Main Content Canvas */}
-        <main className="mx-auto w-full max-w-6xl flex-1 space-y-6 px-4 pt-6 pb-24 sm:px-6">
-          {/* Setup Banner when Supabase env vars are missing */}
-          {!loading && !supabaseConfigured && (
-            <div className="rounded-2xl border border-amber-200 bg-amber-50 p-5 text-sm text-amber-950">
-              <h2 className="font-bold">
-                Database Supabase Belum Dikonfigurasi
-              </h2>
-              <ol className="mt-2 list-decimal space-y-1 pl-5 text-xs text-amber-900">
-                <li>
-                  Salin <code>.env.example</code> menjadi{' '}
-                  <code>.env.local</code>, lalu isi{' '}
-                  <code>NEXT_PUBLIC_SUPABASE_URL</code> dan{' '}
-                  <code>NEXT_PUBLIC_SUPABASE_ANON_KEY</code>.
-                </li>
-                <li>
-                  Jalankan SQL migrasi berurutan di{' '}
-                  <strong>Supabase SQL Editor</strong>:{' '}
-                  <code>001_audit_gudang_dan_resep.sql</code>,{' '}
-                  <code>002_live_chat_client.sql</code>,{' '}
-                  <code>003_fitur_pengaman.sql</code>, dan{' '}
-                  <code>004_retur_bahan_baku.sql</code>.
-                </li>
-                <li>
-                  Restart server (<code>npm run dev</code>) lalu klik{' '}
-                  <strong>Muat Ulang</strong>.
-                </li>
-              </ol>
+        <main className="mx-auto w-full max-w-7xl space-y-6 px-4 pt-5 pb-14 sm:px-6 sm:pt-7 xl:px-10">
+          {loading && (
+            <div role="status" className={supabaseConfigured && currentDate ? 'sr-only' : 'panel flex items-center gap-3 p-6'}>
+              <RefreshCw size={18} className="animate-spin" aria-hidden="true" />
+              Memuat data dapur…
             </div>
           )}
-
+          {!loading && !loadError && !supabaseConfigured && (
+            <section className="panel space-y-3 p-6">
+              <h2 className="text-xl font-bold">Koneksi data belum diatur</h2>
+              <p>Hubungi pengelola untuk menghubungkan Supabase, lalu muat ulang data.</p>
+              <details className="text-sm text-slate-600">
+                <summary className="font-semibold text-emerald-700">Petunjuk untuk pengelola</summary>
+                <ol className="mt-2 list-decimal space-y-1 pl-5">
+                  <li>Salin <code>.env.example</code> ke <code>.env.local</code>. Isi <code>NEXT_PUBLIC_SUPABASE_URL</code> dan <code>NEXT_PUBLIC_SUPABASE_ANON_KEY</code>.</li>
+                  <li>Jalankan migrasi 001 sampai 004 dari folder <code>supabase/migrations</code> secara berurutan di SQL Editor Supabase.</li>
+                  <li>Mulai ulang server dengan <code>npm run dev</code>.</li>
+                </ol>
+              </details>
+              <button type="button" className="primary-button" onClick={() => void loadWorkspaceData()}>Muat ulang</button>
+            </section>
+          )}
           {loadError && (
-            <div
-              role="alert"
-              className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-rose-200 bg-rose-50 px-4 py-3.5 text-sm text-rose-900"
-            >
-              <span>{loadError}</span>
-              <button
-                type="button"
-                onClick={() => void loadWorkspaceData()}
-                className="rounded-lg bg-rose-600 px-3 py-1.5 text-xs font-semibold text-white transition-[background-color] duration-150 hover:bg-rose-700"
-              >
-                Coba Lagi
+            <div role="alert" className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-rose-200 bg-rose-50 p-4 text-rose-900">
+              <div>
+                <p className="font-semibold">Data gagal dimuat.{supabaseConfigured && currentDate && ' Data terakhir masih ditampilkan.'}</p>
+                <p className="text-sm">{loadError}</p>
+              </div>
+              <button type="button" onClick={() => void loadWorkspaceData()}
+                className="rounded-lg bg-rose-700 px-4 text-xs font-semibold text-white hover:bg-rose-800">
+                Coba lagi
               </button>
             </div>
           )}
-
-          {/* Active Screen */}
-          {activeTab === 'overview' && (
-            <OverviewDashboard
-              loading={loading}
-              supabaseConfigured={supabaseConfigured}
-              referenceDate={referenceDate}
-              ingredients={ingredients}
-              auditSummary={summary}
-              menus={menus}
-              suppliers={suppliers}
-              returnSummary={returnSummary}
-              safetyDigest={safetyDigest}
-              openChatCount={openChatCount}
-              onNavigate={handleNavigate}
-            />
+          {supabaseConfigured && currentDate && unavailable.length > 0 && (
+            <p role="status" className="rounded-xl bg-amber-50 px-4 py-3 text-sm text-amber-900">
+              Sebagian data belum tersedia ({unavailable.join(', ')}).{' '}
+              <button type="button" onClick={() => void loadWorkspaceData()} className="font-semibold underline">Coba lagi</button>
+            </p>
           )}
+          {supabaseConfigured && (
+            <div hidden={!currentDate}>
+              {activeTab === 'overview' && (
+                <OverviewDashboard
+                  auditItems={auditItems}
+                  auditSummary={summary}
+                  menus={menus}
+                  suppliers={suppliers}
+                  returnSummary={returnSummary}
+                  safetyDigest={safetyDigest}
+                  openChatCount={openChatCount}
+                  unavailable={unavailable}
+                  onNavigate={handleNavigate}
+                />
+              )}
 
-          {activeTab === 'audit' && (
-            <WarehouseAuditTab
-              key={`audit-${auditFilterIntent.version}`}
-              supabaseConfigured={supabaseConfigured}
-              ingredients={ingredients}
-              auditItems={auditItems}
-              summary={summary}
-              referenceDate={referenceDate}
-              onReferenceDateChange={handleReferenceDateChange}
-              onRefresh={loadWorkspaceData}
-              initialFilter={auditFilterIntent.filter}
-              onOpenReturns={() =>
-                handleNavigate({ tab: 'returns', returnsSubTab: 'create' })
-              }
-            />
-          )}
+              {activeTab === 'audit' && (
+                <WarehouseAuditTab
+                  supabaseConfigured={supabaseConfigured}
+                  ingredients={ingredients}
+                  auditItems={auditItems}
+                  summary={summary}
+                  onRefresh={loadWorkspaceData}
+                  initialFilter={target.auditFilter}
+                  initialForm={target.auditForm}
+                  onOpenReturns={batchId =>
+                    handleNavigate({ tab: 'returns', returnsSubTab: 'create', batchId })
+                  }
+                />
+              )}
 
-          {activeTab === 'recipes' && (
-            <RecipesTab
-              supabaseConfigured={supabaseConfigured}
-              ingredients={ingredients}
-              menus={menus}
-              onRefresh={loadWorkspaceData}
-              onOpenAudit={() =>
-                handleNavigate({ tab: 'audit', auditFilter: 'all' })
-              }
-              onOpenBom={() => handleNavigate({ tab: 'bom' })}
-            />
-          )}
+              {activeTab === 'recipes' && (
+                <RecipesTab
+                  createOnOpen={target.createRecipe}
+                  supabaseConfigured={supabaseConfigured}
+                  ingredients={ingredients}
+                  menus={menus}
+                  onRefresh={loadWorkspaceData}
+                  onOpenAudit={() =>
+                    handleNavigate({ tab: 'audit', auditForm: 'ingredient' })
+                  }
+                  onOpenBom={() => handleNavigate({ tab: 'bom' })}
+                />
+              )}
 
-          {activeTab === 'bom' && (
-            <BomCalculatorTab
-              supabaseConfigured={supabaseConfigured}
-              menus={menus}
-              referenceDate={referenceDate}
-              onOpenRecipes={() => handleNavigate({ tab: 'recipes' })}
-            />
-          )}
+              {activeTab === 'bom' && (
+                <BomCalculatorTab
+                  supabaseConfigured={supabaseConfigured}
+                  menus={menus}
+                  referenceDate={referenceDate}
+                  onOpenRecipes={() => handleNavigate({ tab: 'recipes', createRecipe: ingredients.length > 0 })}
+                />
+              )}
 
-          {activeTab === 'returns' && (
-            <SupplierReturnsTab
-              key={`returns-${returnsSubTabIntent.version}`}
-              supabaseConfigured={supabaseConfigured}
-              migrationMissing={returnMigrationMissing}
-              suppliers={suppliers}
-              returns={returns}
-              returnSummary={returnSummary}
-              ingredients={ingredients}
-              auditItems={auditItems}
-              referenceDate={referenceDate}
-              onRefresh={loadWorkspaceData}
-              initialSubTab={returnsSubTabIntent.subTab}
-            />
-          )}
+              {activeTab === 'returns' && (
+                <SupplierReturnsTab
+                  supabaseConfigured={supabaseConfigured}
+                  migrationMissing={returnMigrationMissing}
+                  suppliers={suppliers}
+                  returns={returns}
+                  returnSummary={returnSummary}
+                  ingredients={ingredients}
+                  auditItems={auditItems}
+                  referenceDate={referenceDate}
+                  onRefresh={loadWorkspaceData}
+                  initialSubTab={target.returnsSubTab}
+                  initialBatchId={target.batchId}
+                />
+              )}
 
-          {activeTab === 'safety' && (
-            <SafetyGuardsTab
-              key={`safety-${safetySectionIntent.version}`}
-              supabaseConfigured={supabaseConfigured}
-              ingredients={ingredients}
-              menus={menus}
-              referenceDate={referenceDate}
-              onSuppliersChanged={loadWorkspaceData}
-              initialSection={safetySectionIntent.section}
-            />
-          )}
+              {activeTab === 'safety' && (
+                <SafetyGuardsTab
+                  supabaseConfigured={supabaseConfigured}
+                  ingredients={ingredients}
+                  menus={menus}
+                  referenceDate={referenceDate}
+                  onSuppliersChanged={loadWorkspaceData}
+                  initialSection={target.safetySection}
+                />
+              )}
 
-          {activeTab === 'chat' && (
-            <LiveChatTab
-              supabaseConfigured={supabaseConfigured}
-              onOpenCountChange={setOpenChatCount}
-            />
+              {activeTab === 'chat' && (
+                <LiveChatTab
+                  supabaseConfigured={supabaseConfigured}
+                  onOpenCountChange={setOpenChatCount}
+                />
+              )}
+            </div>
           )}
         </main>
       </div>
-
-      <ClientChatWidget
-        supabaseConfigured={supabaseConfigured}
-        onSessionCreated={() => void loadWorkspaceData()}
-      />
     </div>
   );
 }

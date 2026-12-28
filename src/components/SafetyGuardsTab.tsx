@@ -9,7 +9,6 @@ import {
   Plus,
   RefreshCw,
   ShieldAlert,
-  ShieldCheck,
   TrendingUp,
   Truck,
 } from 'lucide-react';
@@ -454,146 +453,43 @@ export function SafetyGuardsTab({
       )}
 
       {error && (
-        <div className="rounded-xl border border-rose-200 bg-rose-50 p-3 text-sm text-rose-800">
+        <div role="alert" className="rounded-xl border border-rose-200 bg-rose-50 p-3 text-sm text-rose-800">
           {error}
         </div>
       )}
 
       {notice && (
-        <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-sm text-emerald-800">
+        <div role="status" className="rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-sm text-emerald-800">
           {notice}
         </div>
       )}
 
-      {/* KPI Ringkasan 4 Fitur Pengaman — Pilih modul pengaman yang ingin dibuka */}
-      <div
-        role="tablist"
-        aria-label="Sub-fitur pengaman"
-        className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4"
-      >
-        <button
-          type="button"
-          role="tab"
-          aria-selected={section === 'price'}
-          onClick={() => setSection('price')}
-          className={`rounded-2xl border p-4 text-left shadow-[0_1px_2px_rgba(15,23,42,0.03)] transition-[border-color,background-color,box-shadow,transform] duration-150 active:scale-[0.99] ${
-            section === 'price'
-              ? 'border-emerald-500 bg-emerald-50/50 ring-1 ring-emerald-500'
-              : 'border-slate-200/80 bg-white hover:border-slate-300'
-          }`}
-        >
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-semibold text-slate-600">
-              1. Lonjakan Harga (&gt;15%)
+      <div role="group" aria-label="Bagian pengadaan" className="grid grid-cols-2 gap-3 xl:grid-cols-4">
+        {([
+          ['price', 'Harga bahan', TrendingUp, `${spikeCount} lonjakan harga`],
+          ['fallback', 'Pemasok', Truck, `${fallbackAvailableCount} pemasok online`],
+          ['anomaly', 'Pesanan besar', Filter, `${excludedCount} dikecualikan`],
+          ['reminders', 'Pengingat PO', Bell, `${dueReminderCount} siap dikirim`],
+        ] as const).map(([key, label, Icon, detail]) => (
+          <button key={key} type="button" onClick={() => setSection(key)} aria-pressed={section === key}
+            className="flex flex-col items-start gap-1 rounded-xl border border-slate-200 bg-white p-3 text-left text-slate-700 transition-colors hover:border-emerald-700 aria-pressed:border-emerald-700 aria-pressed:bg-emerald-700 aria-pressed:text-white sm:p-4">
+            <span className="flex items-center gap-2 text-xs font-semibold sm:text-base">
+              <Icon className="hidden sm:block" size={18} aria-hidden="true" /> {label}
             </span>
-            <TrendingUp
-              className={`h-4 w-4 ${
-                spikeCount > 0 ? 'text-rose-600' : 'text-emerald-600'
-              }`}
-              aria-hidden="true"
-            />
-          </div>
-          <p className="tabular-nums mt-2 text-2xl font-bold text-slate-900">
-            {spikeCount}
-          </p>
-          <p className="mt-0.5 text-xs text-slate-500">Peringatan aktif</p>
-        </button>
-
-        <button
-          type="button"
-          role="tab"
-          aria-selected={section === 'fallback'}
-          onClick={() => setSection('fallback')}
-          className={`rounded-2xl border p-4 text-left shadow-[0_1px_2px_rgba(15,23,42,0.03)] transition-[border-color,background-color,box-shadow,transform] duration-150 active:scale-[0.99] ${
-            section === 'fallback'
-              ? 'border-emerald-500 bg-emerald-50/50 ring-1 ring-emerald-500'
-              : 'border-slate-200/80 bg-white hover:border-slate-300'
-          }`}
-        >
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-semibold text-slate-600">
-              2. Pemasok Cadangan
-            </span>
-            <Truck className="h-4 w-4 text-emerald-600" aria-hidden="true" />
-          </div>
-          <p className="tabular-nums mt-2 text-2xl font-bold text-slate-900">
-            {fallbackAvailableCount}
-          </p>
-          <p className="mt-0.5 text-xs text-slate-500">
-            Pemasok aktif &amp; online
-          </p>
-        </button>
-
-        <button
-          type="button"
-          role="tab"
-          aria-selected={section === 'anomaly'}
-          onClick={() => setSection('anomaly')}
-          className={`rounded-2xl border p-4 text-left shadow-[0_1px_2px_rgba(15,23,42,0.03)] transition-[border-color,background-color,box-shadow,transform] duration-150 active:scale-[0.99] ${
-            section === 'anomaly'
-              ? 'border-emerald-500 bg-emerald-50/50 ring-1 ring-emerald-500'
-              : 'border-slate-200/80 bg-white hover:border-slate-300'
-          }`}
-        >
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-semibold text-slate-600">
-              3. Filter Anomali
-            </span>
-            <Filter className="h-4 w-4 text-amber-600" aria-hidden="true" />
-          </div>
-          <p className="tabular-nums mt-2 text-2xl font-bold text-slate-900">
-            {excludedCount}
-          </p>
-          <p className="mt-0.5 text-xs text-slate-500">Pesanan dikecualikan</p>
-        </button>
-
-        <button
-          type="button"
-          role="tab"
-          aria-selected={section === 'reminders'}
-          onClick={() => setSection('reminders')}
-          className={`rounded-2xl border p-4 text-left shadow-[0_1px_2px_rgba(15,23,42,0.03)] transition-[border-color,background-color,box-shadow,transform] duration-150 active:scale-[0.99] ${
-            section === 'reminders'
-              ? 'border-emerald-500 bg-emerald-50/50 ring-1 ring-emerald-500'
-              : 'border-slate-200/80 bg-white hover:border-slate-300'
-          }`}
-        >
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-semibold text-slate-600">
-              4. Pengingat 21/22 WIB
-            </span>
-            <Bell
-              className={`h-4 w-4 ${
-                dueReminderCount > 0 ? 'text-amber-600' : 'text-emerald-600'
-              }`}
-              aria-hidden="true"
-            />
-          </div>
-          <p className="tabular-nums mt-2 text-2xl font-bold text-slate-900">
-            {dueReminderCount}
-          </p>
-          <p className="tabular-nums mt-0.5 text-xs text-slate-500">
-            Siap kirim ({liveReminderPreview.evaluatedTimeWib})
-          </p>
-        </button>
+            <span className="text-xs tabular-nums">{data ? detail : loading ? 'Memuat…' : 'Belum tersedia'}</span>
+          </button>
+        ))}
       </div>
 
-      {/* Refresh Bar */}
-      <div className="flex items-center justify-between">
-        <div className="flex items-center gap-2 text-xs text-slate-500">
-          <ShieldCheck className="h-4 w-4 text-emerald-600" />
-          Tanggal referensi audit: <strong>{effectiveDate}</strong>
-        </div>
-        <button
-          type="button"
-          onClick={() => void reloadData()}
-          disabled={loading || !supabaseConfigured}
-          className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50"
-        >
-          <RefreshCw
-            className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`}
-          />
-          Muat Ulang Data Pengaman
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h2 className="text-lg font-semibold">
+          {{ price: 'Pantau kenaikan harga', fallback: 'Kelola pemasok dan katalog',
+            anomaly: 'Filter pesanan besar', reminders: 'Persetujuan pesanan pembelian (PO)' }[section]}
+        </h2>
+        <button type="button" onClick={() => void reloadData()}
+          disabled={loading || !supabaseConfigured} className="toolbar-button disabled:opacity-50">
+          <RefreshCw size={16} className={loading ? 'animate-spin' : ''} aria-hidden="true" />
+          Perbarui pengadaan
         </button>
       </div>
 
@@ -601,15 +497,15 @@ export function SafetyGuardsTab({
       {section === 'price' && (
         <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
           <div className="space-y-4 rounded-xl border border-slate-200 bg-white p-5">
-            <h3 className="text-sm font-semibold text-slate-900">
-              Catat Riwayat Harga Bahan (Acuan 7 Hari)
+            <h3 className="text-base font-semibold text-slate-900">
+              Catat harga bahan
             </h3>
             <form onSubmit={handleRecordPrice} className="space-y-3">
               <div>
-                <label className="text-xs font-medium text-slate-600">
+                <label htmlFor="field-priceIngId" className="text-xs font-medium text-slate-600">
                   Bahan Baku
                 </label>
-                <select
+                <select id="field-priceIngId"
                   value={priceIngId}
                   onChange={(e) => setPriceIngId(e.target.value)}
                   required
@@ -623,12 +519,12 @@ export function SafetyGuardsTab({
                   ))}
                 </select>
               </div>
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 <div>
-                  <label className="text-xs font-medium text-slate-600">
+                  <label htmlFor="field-priceAmount" className="text-xs font-medium text-slate-600">
                     Harga Satuan (Rp)
                   </label>
-                  <input
+                  <input id="field-priceAmount"
                     type="number"
                     min="0"
                     step="any"
@@ -639,10 +535,10 @@ export function SafetyGuardsTab({
                   />
                 </div>
                 <div>
-                  <label className="text-xs font-medium text-slate-600">
+                  <label htmlFor="field-priceDate" className="text-xs font-medium text-slate-600">
                     Tanggal Catat
                   </label>
-                  <input
+                  <input id="field-priceDate"
                     type="date"
                     value={priceDate}
                     onChange={(e) => setPriceDate(e.target.value)}
@@ -652,10 +548,10 @@ export function SafetyGuardsTab({
                 </div>
               </div>
               <div>
-                <label className="text-xs font-medium text-slate-600">
+                <label htmlFor="field-priceSupId" className="text-xs font-medium text-slate-600">
                   Pemasok (Opsional)
                 </label>
-                <select
+                <select id="field-priceSupId"
                   value={priceSupId}
                   onChange={(e) => setPriceSupId(e.target.value)}
                   className="mt-1 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm"
@@ -680,30 +576,35 @@ export function SafetyGuardsTab({
 
             <div className="border-t border-slate-100 pt-4">
               <h4 className="text-xs font-semibold text-slate-700">
-                Uji Cepat Lonjakan Harga (Tanpa Mengubah DB)
+                Simulasi harga tanpa menyimpan
               </h4>
-              <div className="mt-2 grid grid-cols-2 gap-3">
-                <select
-                  value={simPriceIngId}
-                  onChange={(e) => setSimPriceIngId(e.target.value)}
-                  className="rounded-lg border border-slate-200 px-3 py-2 text-sm"
-                >
-                  <option value="">-- Pilih bahan --</option>
-                  {ingredients.map((ing) => (
-                    <option key={ing.id} value={ing.id}>
-                      {ing.name}
-                    </option>
-                  ))}
-                </select>
-                <input
-                  type="number"
-                  min="0"
-                  step="any"
-                  value={simPriceValue}
-                  onChange={(e) => setSimPriceValue(e.target.value)}
-                  placeholder="Harga uji (Rp)"
-                  className="rounded-lg border border-slate-200 px-3 py-2 text-sm"
-                />
+              <div className="mt-2 grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <label className="flex min-w-0 flex-col justify-between gap-1 text-xs font-medium text-slate-700">
+                  Bahan
+                  <select
+                    value={simPriceIngId}
+                    onChange={(e) => setSimPriceIngId(e.target.value)}
+                    className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm"
+                  >
+                    <option value="">-- Pilih bahan --</option>
+                    {ingredients.map((ing) => (
+                      <option key={ing.id} value={ing.id}>
+                        {ing.name}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label className="flex min-w-0 flex-col justify-between gap-1 text-xs font-medium text-slate-700">
+                  Harga uji (Rp)
+                  <input
+                    type="number"
+                    min="0"
+                    step="any"
+                    value={simPriceValue}
+                    onChange={(e) => setSimPriceValue(e.target.value)}
+                    className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm"
+                  />
+                </label>
               </div>
               {simulatedPriceResult && (
                 <div
@@ -722,14 +623,15 @@ export function SafetyGuardsTab({
           </div>
 
           <div className="space-y-4 rounded-xl border border-slate-200 bg-white p-5">
-            <h3 className="text-sm font-semibold text-slate-900">
-              Evaluasi Harga Katalog Pemasok vs Rata-rata 7 Hari
+            <h3 className="text-base font-semibold text-slate-900">
+              Harga katalog dan rata-rata 7 hari
             </h3>
             {(data?.evaluations.priceChecks ?? []).length === 0 ? (
               <p className="text-xs text-slate-500">
-                Belum ada item katalog pemasok. Tambahkan pemasok dan katalog di
-                bagian <strong>Pemasok Cadangan</strong> untuk melihat evaluasi
-                otomatis.
+                Tambahkan produk ke katalog untuk mendeteksi kenaikan harga di atas 15%.{' '}
+                <button type="button" onClick={() => setSection('fallback')} className="font-semibold text-emerald-700 underline">
+                  Buka pemasok
+                </button>
               </p>
             ) : (
               <div className="space-y-2">
@@ -799,54 +701,68 @@ export function SafetyGuardsTab({
         <div className="space-y-6">
           <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
             <div className="rounded-xl border border-slate-200 bg-white p-5">
-              <h3 className="text-sm font-semibold text-slate-900">
+              <h3 className="text-base font-semibold text-slate-900">
                 Tambah Pemasok
               </h3>
               <form onSubmit={handleCreateSupplier} className="mt-3 space-y-3">
-                <input
-                  type="text"
-                  value={supName}
-                  onChange={(e) => setSupName(e.target.value)}
-                  placeholder="Nama pemasok"
-                  required
-                  className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm"
-                />
-                <div className="grid grid-cols-2 gap-3">
+                <label className="flex min-w-0 flex-col justify-between gap-1 text-xs font-medium text-slate-700">
+                  Nama pemasok
                   <input
                     type="text"
-                    value={supPhone}
-                    onChange={(e) => setSupPhone(e.target.value)}
-                    placeholder="Kontak / WA (opsional)"
-                    className="rounded-lg border border-slate-200 px-3 py-2 text-sm"
+                    value={supName}
+                    onChange={(e) => setSupName(e.target.value)}
+                    required
+                    className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm"
                   />
-                  <input
-                    type="text"
-                    value={supDelivery}
-                    onChange={(e) => setSupDelivery(e.target.value)}
-                    placeholder="Jam kirim (mis. 05:00 WIB)"
-                    className="rounded-lg border border-slate-200 px-3 py-2 text-sm"
-                  />
+                </label>
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  <label className="flex min-w-0 flex-col justify-between gap-1 text-xs font-medium text-slate-700">
+                    Kontak (opsional)
+                    <input
+                      type="text"
+                      value={supPhone}
+                      onChange={(e) => setSupPhone(e.target.value)}
+                      placeholder="Kontak / WA (opsional)"
+                      className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm"
+                    />
+                  </label>
+                  <label className="flex min-w-0 flex-col justify-between gap-1 text-xs font-medium text-slate-700">
+                    Jam kirim
+                    <input
+                      type="text"
+                      value={supDelivery}
+                      onChange={(e) => setSupDelivery(e.target.value)}
+                      placeholder="Jam kirim (mis. 05:00 WIB)"
+                      className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm"
+                    />
+                  </label>
                 </div>
-                <div className="grid grid-cols-2 gap-3">
-                  <input
-                    type="number"
-                    min="1"
-                    value={supPriority}
-                    onChange={(e) => setSupPriority(e.target.value)}
-                    placeholder="Prioritas (1 = tertinggi)"
-                    className="rounded-lg border border-slate-200 px-3 py-2 text-sm"
-                  />
-                  <select
-                    value={supApiStatus}
-                    onChange={(e) =>
-                      setSupApiStatus(e.target.value as SupplierApiStatus)
-                    }
-                    className="rounded-lg border border-slate-200 px-3 py-2 text-sm"
-                  >
-                    <option value="online">API Online</option>
-                    <option value="offline">API Offline</option>
-                    <option value="degraded">API Degraded</option>
-                  </select>
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  <label className="flex min-w-0 flex-col justify-between gap-1 text-xs font-medium text-slate-700">
+                    Prioritas (1 tertinggi)
+                    <input
+                      type="number"
+                      min="1"
+                      value={supPriority}
+                      onChange={(e) => setSupPriority(e.target.value)}
+                      placeholder="Prioritas (1 = tertinggi)"
+                      className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm"
+                    />
+                  </label>
+                  <label className="flex min-w-0 flex-col justify-between gap-1 text-xs font-medium text-slate-700">
+                    Status koneksi
+                    <select
+                      value={supApiStatus}
+                      onChange={(e) =>
+                        setSupApiStatus(e.target.value as SupplierApiStatus)
+                      }
+                      className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm"
+                    >
+                      <option value="online">API Online</option>
+                      <option value="offline">API Offline</option>
+                      <option value="degraded">API Degraded</option>
+                    </select>
+                  </label>
                 </div>
                 <button
                   type="submit"
@@ -860,59 +776,69 @@ export function SafetyGuardsTab({
             </div>
 
             <div className="rounded-xl border border-slate-200 bg-white p-5">
-              <h3 className="text-sm font-semibold text-slate-900">
+              <h3 className="text-base font-semibold text-slate-900">
                 Tambah / Perbarui Katalog Harga &amp; Stok
               </h3>
               <form onSubmit={handleUpsertCatalog} className="mt-3 space-y-3">
-                <div className="grid grid-cols-2 gap-3">
-                  <select
-                    value={catSupId}
-                    onChange={(e) => setCatSupId(e.target.value)}
-                    required
-                    className="rounded-lg border border-slate-200 px-3 py-2 text-sm"
-                  >
-                    <option value="">-- Pemasok --</option>
-                    {(data?.suppliers ?? []).map((sup) => (
-                      <option key={sup.id} value={sup.id}>
-                        {sup.name}
-                      </option>
-                    ))}
-                  </select>
-                  <select
-                    value={catIngId}
-                    onChange={(e) => setCatIngId(e.target.value)}
-                    required
-                    className="rounded-lg border border-slate-200 px-3 py-2 text-sm"
-                  >
-                    <option value="">-- Bahan baku --</option>
-                    {ingredients.map((ing) => (
-                      <option key={ing.id} value={ing.id}>
-                        {ing.name} ({ing.unit})
-                      </option>
-                    ))}
-                  </select>
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  <label className="flex min-w-0 flex-col justify-between gap-1 text-xs font-medium text-slate-700">
+                    Pemasok
+                    <select
+                      value={catSupId}
+                      onChange={(e) => setCatSupId(e.target.value)}
+                      required
+                      className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm"
+                    >
+                      <option value="">-- Pemasok --</option>
+                      {(data?.suppliers ?? []).map((sup) => (
+                        <option key={sup.id} value={sup.id}>
+                          {sup.name}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <label className="flex min-w-0 flex-col justify-between gap-1 text-xs font-medium text-slate-700">
+                    Bahan baku
+                    <select
+                      value={catIngId}
+                      onChange={(e) => setCatIngId(e.target.value)}
+                      required
+                      className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm"
+                    >
+                      <option value="">-- Bahan baku --</option>
+                      {ingredients.map((ing) => (
+                        <option key={ing.id} value={ing.id}>
+                          {ing.name} ({ing.unit})
+                        </option>
+                      ))}
+                    </select>
+                  </label>
                 </div>
-                <div className="grid grid-cols-2 gap-3">
-                  <input
-                    type="number"
-                    min="0"
-                    step="any"
-                    value={catPrice}
-                    onChange={(e) => setCatPrice(e.target.value)}
-                    placeholder="Harga satuan (Rp)"
-                    required
-                    className="rounded-lg border border-slate-200 px-3 py-2 text-sm"
-                  />
-                  <input
-                    type="number"
-                    min="0"
-                    step="any"
-                    value={catStock}
-                    onChange={(e) => setCatStock(e.target.value)}
-                    placeholder="Stok tersedia"
-                    required
-                    className="rounded-lg border border-slate-200 px-3 py-2 text-sm"
-                  />
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  <label className="flex min-w-0 flex-col justify-between gap-1 text-xs font-medium text-slate-700">
+                    Harga satuan (Rp)
+                    <input
+                      type="number"
+                      min="0"
+                      step="any"
+                      value={catPrice}
+                      onChange={(e) => setCatPrice(e.target.value)}
+                      required
+                      className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm"
+                    />
+                  </label>
+                  <label className="flex min-w-0 flex-col justify-between gap-1 text-xs font-medium text-slate-700">
+                    Stok tersedia
+                    <input
+                      type="number"
+                      min="0"
+                      step="any"
+                      value={catStock}
+                      onChange={(e) => setCatStock(e.target.value)}
+                      required
+                      className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm"
+                    />
+                  </label>
                 </div>
                 <div className="flex flex-wrap gap-4 text-xs text-slate-700">
                   <label className="inline-flex items-center gap-1.5">
@@ -946,31 +872,37 @@ export function SafetyGuardsTab({
 
           {/* Simulator Pemilihan Pemasok Cadangan */}
           <div className="rounded-xl border border-slate-200 bg-white p-5">
-            <h3 className="text-sm font-semibold text-slate-900">
-              Simulasi Pemilihan Pemasok Otomatis (Fallback)
+            <h3 className="text-base font-semibold text-slate-900">
+              Simulasi pemilihan pemasok cadangan
             </h3>
             <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2">
-              <select
-                value={fbIngId}
-                onChange={(e) => setFbIngId(e.target.value)}
-                className="rounded-lg border border-slate-200 px-3 py-2 text-sm"
-              >
-                <option value="">-- Pilih bahan baku --</option>
-                {ingredients.map((ing) => (
-                  <option key={ing.id} value={ing.id}>
-                    {ing.name} ({ing.unit})
-                  </option>
-                ))}
-              </select>
-              <input
-                type="number"
-                min="0"
-                step="any"
-                value={fbQty}
-                onChange={(e) => setFbQty(e.target.value)}
-                placeholder="Jumlah kebutuhan bersih"
-                className="rounded-lg border border-slate-200 px-3 py-2 text-sm"
-              />
+              <label className="flex min-w-0 flex-col justify-between gap-1 text-xs font-medium text-slate-700">
+                Bahan baku
+                <select
+                  value={fbIngId}
+                  onChange={(e) => setFbIngId(e.target.value)}
+                  className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm"
+                >
+                  <option value="">-- Pilih bahan baku --</option>
+                  {ingredients.map((ing) => (
+                    <option key={ing.id} value={ing.id}>
+                      {ing.name} ({ing.unit})
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label className="flex min-w-0 flex-col justify-between gap-1 text-xs font-medium text-slate-700">
+                Jumlah yang dibutuhkan
+                <input
+                  type="number"
+                  min="0"
+                  step="any"
+                  value={fbQty}
+                  onChange={(e) => setFbQty(e.target.value)}
+                  placeholder="Jumlah kebutuhan bersih"
+                  className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm"
+                />
+              </label>
             </div>
 
             {fallbackResult && (
@@ -1014,7 +946,7 @@ export function SafetyGuardsTab({
 
           {/* Daftar Pemasok & Tombol Toggle API */}
           <div className="rounded-xl border border-slate-200 bg-white p-5">
-            <h3 className="text-sm font-semibold text-slate-900">
+            <h3 className="text-base font-semibold text-slate-900">
               Daftar Pemasok ({data?.suppliers.length ?? 0})
             </h3>
             {(data?.suppliers ?? []).length === 0 ? (
@@ -1106,59 +1038,73 @@ export function SafetyGuardsTab({
       {section === 'anomaly' && (
         <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
           <div className="rounded-xl border border-slate-200 bg-white p-5">
-            <h3 className="text-sm font-semibold text-slate-900">
+            <h3 className="text-base font-semibold text-slate-900">
               Catat Transaksi Penjualan
             </h3>
             <form onSubmit={handleCreateTransaction} className="mt-3 space-y-3">
-              <div className="grid grid-cols-2 gap-3">
-                <input
-                  type="date"
-                  value={txDate}
-                  onChange={(e) => setTxDate(e.target.value)}
-                  required
-                  className="rounded-lg border border-slate-200 px-3 py-2 text-sm"
-                />
-                <input
-                  type="number"
-                  min="1"
-                  value={txPortions}
-                  onChange={(e) => setTxPortions(e.target.value)}
-                  placeholder="Jumlah porsi"
-                  required
-                  className="rounded-lg border border-slate-200 px-3 py-2 text-sm"
-                />
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <label className="flex min-w-0 flex-col justify-between gap-1 text-xs font-medium text-slate-700">
+                  Tanggal penjualan
+                  <input
+                    type="date"
+                    value={txDate}
+                    onChange={(e) => setTxDate(e.target.value)}
+                    required
+                    className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm"
+                  />
+                </label>
+                <label className="flex min-w-0 flex-col justify-between gap-1 text-xs font-medium text-slate-700">
+                  Jumlah porsi
+                  <input
+                    type="number"
+                    min="1"
+                    value={txPortions}
+                    onChange={(e) => setTxPortions(e.target.value)}
+                    required
+                    className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm"
+                  />
+                </label>
               </div>
-              <div className="grid grid-cols-2 gap-3">
-                <select
-                  value={txMenuId}
-                  onChange={(e) => setTxMenuId(e.target.value)}
-                  className="rounded-lg border border-slate-200 px-3 py-2 text-sm"
-                >
-                  <option value="">-- Menu (opsional) --</option>
-                  {menus.map((menu) => (
-                    <option key={menu.id} value={menu.id}>
-                      {menu.name}
-                    </option>
-                  ))}
-                </select>
-                <select
-                  value={txType}
-                  onChange={(e) => setTxType(e.target.value as SalesOrderType)}
-                  className="rounded-lg border border-slate-200 px-3 py-2 text-sm"
-                >
-                  <option value="regular">Regular</option>
-                  <option value="catering">Katering</option>
-                  <option value="event">Acara / Event</option>
-                  <option value="bulk">Pesanan Besar (Bulk)</option>
-                </select>
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <label className="flex min-w-0 flex-col justify-between gap-1 text-xs font-medium text-slate-700">
+                  Menu
+                  <select
+                    value={txMenuId}
+                    onChange={(e) => setTxMenuId(e.target.value)}
+                    className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm"
+                  >
+                    <option value="">-- Menu (opsional) --</option>
+                    {menus.map((menu) => (
+                      <option key={menu.id} value={menu.id}>
+                        {menu.name}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label className="flex min-w-0 flex-col justify-between gap-1 text-xs font-medium text-slate-700">
+                  Jenis pesanan
+                  <select
+                    value={txType}
+                    onChange={(e) => setTxType(e.target.value as SalesOrderType)}
+                    className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm"
+                  >
+                    <option value="regular">Regular</option>
+                    <option value="catering">Katering</option>
+                    <option value="event">Acara / Event</option>
+                    <option value="bulk">Pesanan Besar (Bulk)</option>
+                  </select>
+                </label>
               </div>
-              <input
-                type="text"
-                value={txLabel}
-                onChange={(e) => setTxLabel(e.target.value)}
-                placeholder="Label pelanggan/acara (opsional)"
-                className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm"
-              />
+              <label className="flex min-w-0 flex-col justify-between gap-1 text-xs font-medium text-slate-700">
+                Pelanggan atau acara (opsional)
+                <input
+                  type="text"
+                  value={txLabel}
+                  onChange={(e) => setTxLabel(e.target.value)}
+                  placeholder="Label pelanggan/acara (opsional)"
+                  className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm"
+                />
+              </label>
               <label className="inline-flex items-center gap-2 text-xs text-slate-700">
                 <input
                   type="checkbox"
@@ -1167,13 +1113,15 @@ export function SafetyGuardsTab({
                 />
                 Tandai manual sebagai anomali
               </label>
-              <input
-                type="text"
-                value={txReason}
-                onChange={(e) => setTxReason(e.target.value)}
-                placeholder="Alasan pengecualian (opsional)"
-                className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm"
-              />
+              <label className="flex min-w-0 flex-col justify-between gap-1 text-xs font-medium text-slate-700">
+                Alasan pengecualian (opsional)
+                <input
+                  type="text"
+                  value={txReason}
+                  onChange={(e) => setTxReason(e.target.value)}
+                  className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm"
+                />
+              </label>
               <button
                 type="submit"
                 disabled={submitting || !supabaseConfigured}
@@ -1186,10 +1134,10 @@ export function SafetyGuardsTab({
           </div>
 
           <div className="space-y-4 rounded-xl border border-slate-200 bg-white p-5">
-            <h3 className="text-sm font-semibold text-slate-900">
+            <h3 className="text-base font-semibold text-slate-900">
               Hasil Filter Anomali Pesanan Besar
             </h3>
-            <div className="grid grid-cols-2 gap-3 text-xs">
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 text-xs">
               <div className="rounded-lg border border-slate-200 bg-slate-50 p-3">
                 <p className="text-slate-500">Rata-rata Kotor (Semua)</p>
                 <p className="mt-1 text-lg font-bold text-slate-900">
@@ -1263,44 +1211,54 @@ export function SafetyGuardsTab({
         <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
           <div className="space-y-5 rounded-xl border border-slate-200 bg-white p-5">
             <div>
-              <h3 className="text-sm font-semibold text-slate-900">
+              <h3 className="text-base font-semibold text-slate-900">
                 Buat Draf Purchase Order (PO)
               </h3>
               <form onSubmit={handleCreateDraftPo} className="mt-3 space-y-3">
-                <div className="grid grid-cols-2 gap-3">
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  <label className="flex min-w-0 flex-col justify-between gap-1 text-xs font-medium text-slate-700">
+                    Nomor pesanan
+                    <input
+                      type="text"
+                      value={poRef}
+                      onChange={(e) => setPoRef(e.target.value)}
+                      placeholder="No. referensi PO"
+                      required
+                      className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm"
+                    />
+                  </label>
+                  <label className="flex min-w-0 flex-col justify-between gap-1 text-xs font-medium text-slate-700">
+                    Estimasi total (Rp)
+                    <input
+                      type="number"
+                      min="0"
+                      step="any"
+                      value={poAmount}
+                      onChange={(e) => setPoAmount(e.target.value)}
+                      required
+                      className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm"
+                    />
+                  </label>
+                </div>
+                <label className="flex min-w-0 flex-col justify-between gap-1 text-xs font-medium text-slate-700">
+                  Tanggal target
+                  <input
+                    type="date"
+                    value={poTargetDate}
+                    onChange={(e) => setPoTargetDate(e.target.value)}
+                    required
+                    className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm"
+                  />
+                </label>
+                <label className="flex min-w-0 flex-col justify-between gap-1 text-xs font-medium text-slate-700">
+                  Catatan (opsional)
                   <input
                     type="text"
-                    value={poRef}
-                    onChange={(e) => setPoRef(e.target.value)}
-                    placeholder="No. referensi PO"
-                    required
-                    className="rounded-lg border border-slate-200 px-3 py-2 text-sm"
+                    value={poNotes}
+                    onChange={(e) => setPoNotes(e.target.value)}
+                    className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm"
                   />
-                  <input
-                    type="number"
-                    min="0"
-                    step="any"
-                    value={poAmount}
-                    onChange={(e) => setPoAmount(e.target.value)}
-                    placeholder="Estimasi total (Rp)"
-                    required
-                    className="rounded-lg border border-slate-200 px-3 py-2 text-sm"
-                  />
-                </div>
-                <input
-                  type="date"
-                  value={poTargetDate}
-                  onChange={(e) => setPoTargetDate(e.target.value)}
-                  required
-                  className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm"
-                />
-                <input
-                  type="text"
-                  value={poNotes}
-                  onChange={(e) => setPoNotes(e.target.value)}
-                  placeholder="Catatan (opsional)"
-                  className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm"
-                />
+                </label>
                 <button
                   type="submit"
                   disabled={submitting || !supabaseConfigured}
@@ -1318,13 +1276,16 @@ export function SafetyGuardsTab({
                 Kontrol Evaluasi Pengingat (21.00 &amp; 22.00 WIB)
               </h3>
               <div className="mt-3 flex flex-wrap items-center gap-2">
-                <input
-                  type="text"
-                  value={simTimeWib}
-                  onChange={(e) => setSimTimeWib(e.target.value)}
-                  placeholder="Simulasi HH:mm (mis. 21:00)"
-                  className="rounded-lg border border-slate-200 px-3 py-1.5 text-xs"
-                />
+                <label className="flex min-w-0 flex-col justify-between gap-1 text-xs font-medium text-slate-700">
+                  Waktu simulasi (WIB)
+                  <input
+                    type="text"
+                    value={simTimeWib}
+                    onChange={(e) => setSimTimeWib(e.target.value)}
+                    placeholder="Simulasi HH:mm (mis. 21:00)"
+                    className="w-full rounded-lg border border-slate-200 px-3 py-1.5 text-xs"
+                  />
+                </label>
                 {(['20:59', '21:00', '22:00'] as const).map((preset) => (
                   <button
                     key={preset}
@@ -1344,16 +1305,19 @@ export function SafetyGuardsTab({
                 </button>
               </div>
               <div className="mt-3 flex flex-wrap items-center gap-3">
-                <select
-                  value={reminderChannel}
-                  onChange={(e) =>
-                    setReminderChannel(e.target.value as ReminderChannel)
-                  }
-                  className="rounded-lg border border-slate-200 px-3 py-1.5 text-xs"
-                >
-                  <option value="dashboard">Channel: Dashboard</option>
-                  <option value="whatsapp">Channel: WhatsApp</option>
-                </select>
+                <label className="flex min-w-0 flex-col justify-between gap-1 text-xs font-medium text-slate-700">
+                  Kirim melalui
+                  <select
+                    value={reminderChannel}
+                    onChange={(e) =>
+                      setReminderChannel(e.target.value as ReminderChannel)
+                    }
+                    className="w-full rounded-lg border border-slate-200 px-3 py-1.5 text-xs"
+                  >
+                    <option value="dashboard">Channel: Dashboard</option>
+                    <option value="whatsapp">Channel: WhatsApp</option>
+                  </select>
+                </label>
                 <button
                   type="button"
                   disabled={submitting || !supabaseConfigured}
@@ -1385,7 +1349,7 @@ export function SafetyGuardsTab({
           </div>
 
           <div className="space-y-4 rounded-xl border border-slate-200 bg-white p-5">
-            <h3 className="text-sm font-semibold text-slate-900">
+            <h3 className="text-base font-semibold text-slate-900">
               Daftar Draf PO ({data?.draftPurchaseOrders.length ?? 0})
             </h3>
             <div className="space-y-2">
