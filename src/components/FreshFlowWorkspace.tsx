@@ -3,7 +3,6 @@
 import { Menu as MenuIcon, RefreshCw } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type {
-  ChatSessionWithPreview,
   Ingredient,
   InventoryAuditItem,
   InventoryAuditSummary,
@@ -139,7 +138,7 @@ export function FreshFlowWorkspace() {
         fetch('/api/suppliers'),
         fetch('/api/returns'),
         fetch(`/api/safety-guards?date=${encodeURIComponent(dateToAudit)}`).catch(() => null),
-        fetch('/api/chat/sessions').catch(() => null),
+        fetch('/api/chat/sessions?summary=open').catch(() => null),
       ]);
 
     const [
@@ -217,10 +216,8 @@ export function FreshFlowWorkspace() {
     }
 
     let nextOpenChatCount = 0;
-    if (chatRes?.ok && chatJson?.success && Array.isArray(chatJson.data)) {
-      nextOpenChatCount = (chatJson.data as ChatSessionWithPreview[]).filter(
-        (session) => session.status === 'open',
-      ).length;
+    if (chatRes?.ok && chatJson?.success && typeof chatJson.data?.openCount === 'number') {
+      nextOpenChatCount = chatJson.data.openCount;
     } else {
       unavailable.push('Pesan masuk');
     }
@@ -366,7 +363,7 @@ export function FreshFlowWorkspace() {
       <WorkspaceSidebar
         activeTab={activeTab}
         onSelectTab={tab => handleNavigate({ tab })}
-        badges={supabaseConfigured && currentDate ? badges : {}}
+        badges={supabaseConfigured && currentDate ? badges : { chat: badges.chat }}
         mobileOpen={mobileMenuOpen}
         onCloseMobile={() => setMobileMenuOpen(false)}
       />
@@ -396,8 +393,7 @@ export function FreshFlowWorkspace() {
                 <RefreshCw size={18} className={loading ? 'animate-spin' : ''} aria-hidden="true" />
               </button>
             </div>
-            <ClientChatWidget supabaseConfigured={supabaseConfigured}
-              onSessionCreated={() => void loadWorkspaceData()} />
+            <ClientChatWidget onSessionCreated={() => void loadWorkspaceData()} />
           </div>
         </header>
         <main className="mx-auto w-full max-w-7xl space-y-6 px-4 pt-5 pb-14 sm:px-6 sm:pt-7 xl:px-10">
@@ -407,7 +403,7 @@ export function FreshFlowWorkspace() {
               Memuat data dapur…
             </div>
           )}
-          {!loading && !loadError && !supabaseConfigured && (
+          {!loading && !loadError && !supabaseConfigured && activeTab !== 'chat' && (
             <section className="panel space-y-3 p-6">
               <h2 className="text-xl font-bold">Koneksi data belum diatur</h2>
               <p>Hubungi pengelola untuk menghubungkan Supabase, lalu muat ulang data.</p>
@@ -415,7 +411,8 @@ export function FreshFlowWorkspace() {
                 <summary className="font-semibold text-emerald-700">Petunjuk untuk pengelola</summary>
                 <ol className="mt-2 list-decimal space-y-1 pl-5">
                   <li>Salin <code>.env.example</code> ke <code>.env.local</code>. Isi <code>NEXT_PUBLIC_SUPABASE_URL</code> dan <code>NEXT_PUBLIC_SUPABASE_ANON_KEY</code>.</li>
-                  <li>Jalankan migrasi 001 sampai 004 dari folder <code>supabase/migrations</code> secara berurutan di SQL Editor Supabase.</li>
+                  <li>Jalankan migrasi 001 sampai 005 dari folder <code>supabase/migrations</code> secara berurutan di SQL Editor Supabase.</li>
+                  <li>Untuk chat pelanggan, isi <code>SUPABASE_SERVICE_ROLE_KEY</code> dan <code>CHAT_ADMIN_KEY</code> di server.</li>
                   <li>Mulai ulang server dengan <code>npm run dev</code>.</li>
                 </ol>
               </details>
@@ -440,7 +437,8 @@ export function FreshFlowWorkspace() {
               <button type="button" onClick={() => void loadWorkspaceData()} className="font-semibold underline">Coba lagi</button>
             </p>
           )}
-          {supabaseConfigured && (
+          {activeTab === 'chat' && <LiveChatTab onOpenCountChange={setOpenChatCount} />}
+          {supabaseConfigured && activeTab !== 'chat' && (
             <div hidden={!currentDate}>
               {activeTab === 'overview' && (
                 <OverviewDashboard
@@ -518,13 +516,6 @@ export function FreshFlowWorkspace() {
                   referenceDate={referenceDate}
                   onSuppliersChanged={loadWorkspaceData}
                   initialSection={target.safetySection}
-                />
-              )}
-
-              {activeTab === 'chat' && (
-                <LiveChatTab
-                  supabaseConfigured={supabaseConfigured}
-                  onOpenCountChange={setOpenChatCount}
                 />
               )}
             </div>

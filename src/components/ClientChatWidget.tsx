@@ -1,478 +1,141 @@
 'use client';
 
-import {
-  MessageCircle,
-  PlusCircle,
-  Radio,
-  Send,
-  ShieldCheck,
-  User,
-  X,
-} from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
-import {
-  CLIENT_CHAT_SESSION_STORAGE_KEY,
-  formatChatTimestamp,
-  mergeUniqueMessages,
-} from '@/lib/domain/chat';
-import type { ChatMessage, ChatSession } from '@/lib/domain/types';
-import { getSupabaseBrowserClient } from '@/lib/supabase/client';
+import { ArrowRight, MessageCircle, Plus, X } from 'lucide-react';
+import { useRef, useState } from 'react';
+import type { ChatAccess, Conversation } from '@/lib/domain/chat';
+import { ChatThread } from './ChatThread';
+import { chatRequest, useChatResource } from './useChatResource';
 
-interface ClientChatWidgetProps {
-  supabaseConfigured: boolean;
+interface ClientChatProps {
+  onClose?: () => void;
   onSessionCreated?: () => void;
 }
 
-export function ClientChatWidget({
-  supabaseConfigured,
-  onSessionCreated,
-}: ClientChatWidgetProps) {
+export function ClientChatWidget({ onSessionCreated }: ClientChatProps) {
   const dialog = useRef<HTMLDialogElement>(null);
-  const [isOpen, setIsOpen] = useState(false);
-  const [session, setSession] = useState<ChatSession | null>(null);
-  const [messages, setMessages] = useState<ChatMessage[]>([]);
-  const [realtimeConnected, setRealtimeConnected] = useState(false);
-
-  // Form mulai chat baru
-  const [clientName, setClientName] = useState('');
-  const [clientContact, setClientContact] = useState('');
-  const [topic, setTopic] = useState('Konsultasi Stok & Pesanan');
-  const [initialMessage, setInitialMessage] = useState('');
-
-  // Input balasan client
-  const [messageInput, setMessageInput] = useState('');
-  const [loading, setLoading] = useState(false);
-  const [sending, setSending] = useState(false);
-  const [errorMsg, setErrorMsg] = useState<string | null>(null);
-
-  const messagesEndRef = useRef<HTMLDivElement | null>(null);
-
-  useEffect(() => {
-    if (isOpen) dialog.current?.showModal();
-  }, [isOpen]);
-
-  useEffect(() => {
-    if (!supabaseConfigured) return;
-    const savedId = window.localStorage.getItem(CLIENT_CHAT_SESSION_STORAGE_KEY);
-    if (!savedId) return;
-
-    let cancelled = false;
-    fetch(`/api/chat/sessions/${savedId}`)
-      .then(async (res) => {
-        const json = await res.json();
-        return { res, json };
-      })
-      .then(({ res, json }) => {
-        if (cancelled) return;
-        if (!res.ok || !json.success) {
-          if (res.status === 404) {
-            window.localStorage.removeItem(CLIENT_CHAT_SESSION_STORAGE_KEY);
-            setSession(null);
-            setMessages([]);
-            return;
-          }
-          throw new Error(json.error ?? 'Gagal memuat sesi chat.');
-        }
-        setSession(json.data.session as ChatSession);
-        setMessages((json.data.messages ?? []) as ChatMessage[]);
-        setErrorMsg(null);
-      })
-      .catch((err) => {
-        if (cancelled) return;
-        setErrorMsg(
-          err instanceof Error ? err.message : 'Gagal memuat riwayat chat.',
-        );
-      })
-      .finally(() => {
-        if (!cancelled) {
-          setLoading(false);
-        }
-      });
-
-    return () => {
-      cancelled = true;
-    };
-  }, [supabaseConfigured]);
-
-  useEffect(() => {
-    if (isOpen) {
-      messagesEndRef.current?.scrollIntoView({ block: 'nearest' });
-    }
-  }, [messages, isOpen]);
-
-  // Supabase Realtime untuk sesi client aktif
-  useEffect(() => {
-    if (!supabaseConfigured || !session?.id) return;
-    const supabase = getSupabaseBrowserClient();
-    if (!supabase) return;
-
-    const channel = supabase
-      .channel(`freshflow-client-chat-${session.id}`)
-      .on(
-        'postgres_changes',
-        {
-          event: 'INSERT',
-          schema: 'public',
-          table: 'chat_messages',
-          filter: `session_id=eq.${session.id}`,
-        },
-        (payload) => {
-          const newMsg = payload.new as ChatMessage;
-          setMessages((prev) => mergeUniqueMessages(prev, [newMsg]));
-        },
-      )
-      .on(
-        'postgres_changes',
-        {
-          event: 'UPDATE',
-          schema: 'public',
-          table: 'chat_sessions',
-          filter: `id=eq.${session.id}`,
-        },
-        (payload) => {
-          setSession(payload.new as ChatSession);
-        },
-      )
-      .subscribe((status) => {
-        setRealtimeConnected(status === 'SUBSCRIBED');
-      });
-
-    return () => {
-      setRealtimeConnected(false);
-      void supabase.removeChannel(channel);
-    };
-  }, [supabaseConfigured, session?.id]);
-
-  const handleStartChat = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!clientName.trim() || sending) return;
-
-    setSending(true);
-    setErrorMsg(null);
-    try {
-      const res = await fetch('/api/chat/sessions', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          client_name: clientName.trim(),
-          client_contact: clientContact.trim(),
-          topic: topic.trim() || 'Konsultasi Umum',
-          initial_message: initialMessage.trim(),
-        }),
-      });
-      const json = await res.json();
-      if (!res.ok || !json.success) {
-        throw new Error(json.error ?? 'Gagal memulai sesi chat.');
-      }
-
-      const createdSession = json.data.session as ChatSession;
-      const createdMessages = (json.data.messages ?? []) as ChatMessage[];
-      window.localStorage.setItem(
-        CLIENT_CHAT_SESSION_STORAGE_KEY,
-        createdSession.id,
-      );
-      setSession(createdSession);
-      setMessages(createdMessages);
-      setInitialMessage('');
-      onSessionCreated?.();
-    } catch (err) {
-      setErrorMsg(
-        err instanceof Error ? err.message : 'Gagal memulai sesi chat.',
-      );
-    } finally {
-      setSending(false);
-    }
-  };
-
-  const handleSendMessage = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!session || !messageInput.trim() || sending) return;
-
-    setSending(true);
-    setErrorMsg(null);
-    try {
-      const res = await fetch(`/api/chat/sessions/${session.id}/messages`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          sender_role: 'client',
-          sender_name: session.client_name,
-          content: messageInput.trim(),
-        }),
-      });
-      const json = await res.json();
-      if (!res.ok || !json.success) {
-        throw new Error(json.error ?? 'Gagal mengirim pesan.');
-      }
-      const created = json.data as ChatMessage;
-      setMessages((prev) => mergeUniqueMessages(prev, [created]));
-      setMessageInput('');
-    } catch (err) {
-      setErrorMsg(
-        err instanceof Error ? err.message : 'Gagal mengirim pesan.',
-      );
-    } finally {
-      setSending(false);
-    }
-  };
-
-  const handleResetSession = () => {
-    window.localStorage.removeItem(CLIENT_CHAT_SESSION_STORAGE_KEY);
-    setSession(null);
-    setMessages([]);
-    setErrorMsg(null);
-  };
-
+  const [open, setOpen] = useState(false);
   return (
     <>
-      <button type="button" onClick={() => setIsOpen(true)} className="toolbar-button"
-        aria-label="Hubungi tim" aria-haspopup="dialog" title="Hubungi tim">
+      <button type="button" onClick={() => { setOpen(true); dialog.current?.showModal(); }}
+        className="toolbar-button" aria-label="Hubungi tim" aria-haspopup="dialog" title="Hubungi tim">
         <MessageCircle size={19} aria-hidden="true" />
         <span className="hidden min-[430px]:inline sm:hidden md:inline">Hubungi tim</span>
-        {session?.status === 'open' && <span className="size-2.5 rounded-full bg-emerald-600" />}
       </button>
-      <dialog ref={dialog} onClose={() => setIsOpen(false)} aria-label="Hubungi tim FreshFlow"
-        className="fixed inset-0 m-auto h-[38rem] max-h-[92dvh] w-[26rem] max-w-[94vw] rounded-2xl bg-white shadow-2xl backdrop:bg-slate-950/40">
-        <div className="flex h-full flex-col overflow-hidden">
-          {/* Header Widget */}
-          <div className="flex items-center justify-between bg-emerald-600 px-4 py-3 text-white">
-            <div>
-              <h2 className="text-lg font-semibold">Hubungi tim FreshFlow</h2>
-              {session && <div className="flex items-center gap-1.5 text-xs text-emerald-100">
-                <Radio className="h-3 w-3" />
-                <span>
-                  {realtimeConnected ? 'Terhubung langsung' : 'Sesi aktif'}
-                </span>
-              </div>}
-            </div>
-
-            <div className="flex items-center gap-1">
-              {session && (
-                <button
-                  type="button"
-                  onClick={handleResetSession}
-                  aria-label="Mulai sesi chat baru"
-                  title="Mulai Sesi Baru"
-                  className="inline-flex h-10 w-10 items-center justify-center rounded-lg text-emerald-100 hover:bg-emerald-700 hover:text-white"
-                >
-                  <PlusCircle className="h-4 w-4" aria-hidden="true" />
-                </button>
-              )}
-              <button
-                type="button"
-                onClick={() => dialog.current?.close()}
-                aria-label="Tutup jendela Live Chat"
-                title="Tutup"
-                className="inline-flex h-10 w-10 items-center justify-center rounded-lg text-emerald-100 hover:bg-emerald-700 hover:text-white"
-              >
-                <X size={18} aria-hidden="true" />
-              </button>
-            </div>
-          </div>
-
-          {/* Body Widget */}
-          {!supabaseConfigured ? (
-            <div className="flex flex-1 flex-col items-center justify-center p-6 text-center text-xs text-slate-500">
-              <MessageCircle className="mb-2 h-8 w-8 text-slate-300" />
-              Supabase belum dikonfigurasi. Lengkapi <code>.env.local</code>{' '}
-              untuk mengaktifkan widget Live Chat.
-            </div>
-          ) : !session ? (
-            <form
-              onSubmit={(e) => void handleStartChat(e)}
-              className="flex flex-1 flex-col justify-between overflow-y-auto p-4"
-            >
-              <div className="space-y-3">
-                <p className="text-xs text-slate-600">
-                  Isi data singkat di bawah untuk terhubung langsung dengan tim
-                  admin/gudang.
-                </p>
-
-                {errorMsg && (
-                  <div className="rounded-lg border border-rose-200 bg-rose-50 p-2 text-xs text-rose-700">
-                    {errorMsg}
-                  </div>
-                )}
-
-                <div>
-                  <label htmlFor="client-clientName" className="mb-1 block text-xs font-medium text-slate-700">
-                    Nama Anda *
-                  </label>
-                  <input id="client-clientName"
-                    type="text"
-                    required
-                    value={clientName}
-                    onChange={(e) => setClientName(e.target.value)}
-                    placeholder="Contoh: Budi (Outlet Kemang)"
-                    className="w-full rounded-lg border border-slate-200 px-3 py-2 text-xs text-slate-900 focus:border-emerald-500 focus:outline-none"
-                  />
-                </div>
-
-                <div>
-                  <label htmlFor="client-clientContact" className="mb-1 block text-xs font-medium text-slate-700">
-                    Kontak / WhatsApp (Opsional)
-                  </label>
-                  <input id="client-clientContact"
-                    type="text"
-                    value={clientContact}
-                    onChange={(e) => setClientContact(e.target.value)}
-                    placeholder="0812xxxx atau email"
-                    className="w-full rounded-lg border border-slate-200 px-3 py-2 text-xs text-slate-900 focus:border-emerald-500 focus:outline-none"
-                  />
-                </div>
-
-                <div>
-                  <label htmlFor="client-topic" className="mb-1 block text-xs font-medium text-slate-700">
-                    Topik
-                  </label>
-                  <input id="client-topic"
-                    type="text"
-                    required
-                    value={topic}
-                    onChange={(e) => setTopic(e.target.value)}
-                    placeholder="Topik konsultasi"
-                    className="w-full rounded-lg border border-slate-200 px-3 py-2 text-xs text-slate-900 focus:border-emerald-500 focus:outline-none"
-                  />
-                </div>
-
-                <div>
-                  <label htmlFor="client-initialMessage" className="mb-1 block text-xs font-medium text-slate-700">
-                    Pesan Awal (Opsional)
-                  </label>
-                  <textarea id="client-initialMessage"
-                    rows={2}
-                    value={initialMessage}
-                    onChange={(e) => setInitialMessage(e.target.value)}
-                    placeholder="Tulis pertanyaan Anda..."
-                    className="w-full rounded-lg border border-slate-200 px-3 py-2 text-xs text-slate-900 focus:border-emerald-500 focus:outline-none"
-                  />
-                </div>
-              </div>
-
-              <button
-                type="submit"
-                disabled={sending || !clientName.trim()}
-                className="mt-3 w-full rounded-lg bg-emerald-600 py-2 text-xs font-semibold text-white hover:bg-emerald-700 disabled:opacity-50"
-              >
-                {sending ? 'Menghubungkan...' : 'Mulai Chat Sekarang'}
-              </button>
-            </form>
-          ) : (
-            <>
-              {/* Info Sesi */}
-              <div className="flex items-center justify-between border-b border-slate-200 bg-slate-50 px-3 py-2 text-xs">
-                <span className="truncate font-medium text-slate-700">
-                  {session.client_name} • {session.topic}
-                </span>
-                <span
-                  className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-medium ${
-                    session.status === 'open'
-                      ? 'bg-emerald-100 text-emerald-700'
-                      : 'bg-slate-200 text-slate-600'
-                  }`}
-                >
-                  {session.status === 'open' ? 'Aktif' : 'Selesai'}
-                </span>
-              </div>
-
-              {/* Daftar Pesan */}
-              <div className="flex-1 space-y-2.5 overflow-y-auto bg-slate-50/70 p-3">
-                {loading && messages.length === 0 ? (
-                  <p className="text-center text-xs text-slate-500">
-                    Memuat percakapan...
-                  </p>
-                ) : messages.length === 0 ? (
-                  <p className="text-center text-xs text-slate-500">
-                    Terhubung! Silakan kirim pesan pertama Anda.
-                  </p>
-                ) : (
-                  messages.map((msg) => {
-                    const isClient = msg.sender_role === 'client';
-                    return (
-                      <div
-                        key={msg.id}
-                        className={`flex ${isClient ? 'justify-end' : 'justify-start'}`}
-                      >
-                        <div
-                          className={`max-w-[82%] rounded-2xl px-3 py-2 text-xs shadow-2xs ${
-                            isClient
-                              ? 'rounded-br-xs bg-emerald-600 text-white'
-                              : 'rounded-bl-xs border border-slate-200 bg-white text-slate-800'
-                          }`}
-                        >
-                          <div
-                            className={`mb-0.5 flex items-center gap-1 text-[10px] ${
-                              isClient ? 'text-emerald-100' : 'text-slate-500'
-                            }`}
-                          >
-                            {isClient ? (
-                              <User className="h-3 w-3" />
-                            ) : (
-                              <ShieldCheck className="h-3 w-3" />
-                            )}
-                            <span>{msg.sender_name}</span>
-                            <span>•</span>
-                            <span>{formatChatTimestamp(msg.created_at)}</span>
-                          </div>
-                          <p className="whitespace-pre-wrap leading-relaxed">
-                            {msg.content}
-                          </p>
-                        </div>
-                      </div>
-                    );
-                  })
-                )}
-                <div ref={messagesEndRef} />
-              </div>
-
-              {errorMsg && (
-                <div className="border-t border-rose-200 bg-rose-50 px-3 py-1.5 text-xs text-rose-700">
-                  {errorMsg}
-                </div>
-              )}
-
-              {/* Form Kirim Pesan */}
-              {session.status === 'closed' ? (
-                <div className="border-t border-slate-200 bg-white p-3 text-center">
-                  <p className="mb-2 text-xs text-slate-500">
-                    Sesi chat ini telah ditandai selesai oleh tim.
-                  </p>
-                  <button
-                    type="button"
-                    onClick={handleResetSession}
-                    className="w-full rounded-lg bg-emerald-600 py-1.5 text-xs font-medium text-white hover:bg-emerald-700"
-                  >
-                    Mulai Percakapan Baru
-                  </button>
-                </div>
-              ) : (
-                <form
-                  onSubmit={(e) => void handleSendMessage(e)}
-                  className="flex items-center gap-2 border-t border-slate-200 bg-white p-2.5"
-                >
-                  <input
-                    type="text"
-                    aria-label="Pesan untuk tim"
-                    value={messageInput}
-                    onChange={(e) => setMessageInput(e.target.value)}
-                    disabled={sending}
-                    placeholder="Ketik pesan..."
-                    className="flex-1 rounded-lg border border-slate-200 px-3 py-1.5 text-xs text-slate-900 focus:border-emerald-500 focus:outline-none"
-                  />
-                  <button
-                    type="submit"
-                    disabled={!messageInput.trim() || sending}
-                    className="rounded-lg bg-emerald-600 p-2 text-white hover:bg-emerald-700 disabled:opacity-50"
-                    aria-label="Kirim Pesan"
-                  >
-                    <Send className="h-3.5 w-3.5" />
-                  </button>
-                </form>
-              )}
-            </>
-          )}
-        </div>
+      <dialog ref={dialog} onClose={() => setOpen(false)} aria-label="Hubungi tim FreshFlow"
+        className="fixed inset-0 m-auto h-[40rem] max-h-[92dvh] w-[28rem] max-w-[94vw] rounded-2xl bg-white shadow-2xl backdrop:bg-slate-950/40">
+        {open && <ClientChat onClose={() => dialog.current?.close()} onSessionCreated={onSessionCreated} />}
       </dialog>
     </>
+  );
+}
+
+const inputStyle = 'mt-1.5 block w-full rounded-xl border border-slate-300 bg-white px-3 py-2 font-normal text-slate-900';
+
+export function ClientChat({ onClose, onSessionCreated }: ClientChatProps) {
+  const access = useChatResource<ChatAccess>('/api/chat/access');
+  const id = access.data?.clientId;
+  const thread = useChatResource<Conversation>(id ? '/api/chat/sessions/' + id : null, id ? 'chat-' + id : undefined);
+  const session = thread.data?.session;
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const failed = access.error || thread.error;
+
+  async function start(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (busy) return;
+    const fields = Object.fromEntries(new FormData(event.currentTarget));
+    if (!String(fields.client_name).trim() || !String(fields.topic).trim()) {
+      setError('Isi nama dan topik percakapan.');
+      return;
+    }
+    setBusy(true);
+    setError('');
+    try {
+      await chatRequest('/api/chat/sessions', 'POST', fields);
+      access.reload();
+      onSessionCreated?.();
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function reset() {
+    if (busy) return;
+    if (session?.status === 'open' &&
+        !window.confirm('Mulai percakapan baru? Riwayat ini tidak akan tampil lagi di perangkat Anda.')) return;
+    setError('');
+    setBusy(true);
+    try {
+      await chatRequest('/api/chat/access?role=client', 'DELETE');
+      access.reload();
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="flex h-full min-w-0 flex-col overflow-hidden bg-white text-slate-900">
+      <div className="flex items-center gap-2 border-b border-slate-200 px-4 py-3 sm:px-6">
+        <span className="grid size-11 shrink-0 place-items-center rounded-full bg-emerald-50 text-emerald-700">
+          <MessageCircle size={22} aria-hidden="true" />
+        </span>
+        <div className="mr-auto min-w-0">
+          <h2 className="truncate text-lg font-bold">{session?.topic ?? 'Hubungi tim FreshFlow'}</h2>
+          {session && <p className="text-xs text-slate-500">{session.status === 'closed' ? 'Selesai' :
+            thread.realtime ? 'Terhubung langsung' : 'Pembaruan otomatis'}</p>}
+        </div>
+        {session?.status === 'open' && (
+          <button type="button" onClick={reset} className="toolbar-button" title="Percakapan baru" aria-label="Mulai percakapan baru">
+            <Plus size={18} aria-hidden="true" />
+          </button>
+        )}
+        {onClose && <button type="button" onClick={onClose} aria-label="Tutup jendela chat" className="toolbar-button">
+          <X size={18} aria-hidden="true" />
+        </button>}
+      </div>
+      {access.data?.mode === 'local' && (
+        <p className="bg-amber-50 px-4 py-2 text-xs text-amber-900 sm:px-6">Uji lokal · Pesan hilang saat server dimulai ulang.</p>
+      )}
+      {error && <p role="alert" className="bg-rose-50 px-4 py-2 text-sm text-rose-800">{error}</p>}
+      {failed && (
+        <div role="alert" className="bg-rose-50 px-4 py-2 text-sm text-rose-900">
+          {failed.message}{' '}
+          {thread.error?.status === 404 || thread.error?.status === 403
+            ? <button type="button" onClick={reset} className="font-semibold underline">Mulai lagi</button>
+            : <button type="button" onClick={() => { access.reload(); thread.reload(); }} className="font-semibold underline">Coba lagi</button>}
+        </div>
+      )}
+      {access.loading || thread.loading ? (
+        <p role="status" className="m-auto p-6 text-sm text-slate-600">Memuat percakapan…</p>
+      ) : access.data?.mode === 'disabled' ? (
+        <p role="status" className="m-auto p-6 text-center text-sm text-slate-600">Layanan chat belum tersedia. Silakan coba lagi nanti.</p>
+      ) : session && thread.data ? (
+        <ChatThread key={session.id} session={session} messages={thread.data.messages}
+          onChange={thread.reload} onNewChat={reset} />
+      ) : !id && access.data && (
+        <form onSubmit={start} className="flex flex-1 flex-col gap-4 overflow-y-auto p-5 text-sm font-medium sm:p-6">
+          <label>Nama Anda
+            <input name="client_name" required autoComplete="name" maxLength={100} placeholder="Nama lengkap" className={inputStyle} />
+          </label>
+          <label>Kontak <span className="font-normal text-slate-500">(opsional)</span>
+            <input name="client_contact" maxLength={120} placeholder="Nomor WhatsApp atau email" className={inputStyle} />
+          </label>
+          <label>Topik
+            <input name="topic" required maxLength={150} defaultValue="Stok dan pesanan" className={inputStyle} />
+          </label>
+          <label>Pesan pertama <span className="font-normal text-slate-500">(opsional)</span>
+            <textarea name="initial_message" rows={3} maxLength={2000}
+              placeholder="Apa yang ingin Anda tanyakan?" className={inputStyle} />
+          </label>
+          <button type="submit" disabled={busy} className="primary-button mt-auto w-full">
+            {busy ? 'Menghubungkan…' : 'Mulai percakapan'} <ArrowRight size={18} aria-hidden="true" />
+          </button>
+        </form>
+      )}
+    </div>
   );
 }

@@ -24,7 +24,22 @@ Implementasi terpadu **FreshFlow AI** menggunakan **Next.js (App Router + TypeSc
    - **Filter Anomali Pesanan Besar**: menyaring lonjakan transaksi katering/event/bulk agar tidak mendistorsi prediksi kebutuhan harian.
    - **Pengingat Persetujuan Bertingkat**: evaluasi & pengiriman pengingat draf Purchase Order (21.00 & 22.00 WIB) via dashboard atau WhatsApp.
 6. **Live Chat Client Realtime (`chat_sessions`, `chat_messages`)**
-   - Widget chat mengambang untuk client (`ClientChatWidget`) dan inbox admin/tim (`LiveChatTab`) dengan sinkronisasi Supabase Realtime.
+   - Halaman pelanggan `/chat` dan tombol **Hubungi tim** terhubung ke **Pesan masuk**. Admin dapat menyalin tautan, membalas, mencari, menutup, dan membuka kembali percakapan.
+
+## Coba chat di dua tab
+1. Jalankan `npm run dev` dan buka [dasbor](http://localhost:3000/). Pilih **Pesan masuk** di menu Komunikasi.
+2. Klik **Buka chat pelanggan**. Masukkan nama dan pesan pertama, lalu pilih **Mulai percakapan**.
+3. Kembali ke inbox, pilih pelanggan dan kirim balasan. Balasan muncul otomatis di tab pelanggan. Muat ulang untuk memeriksa riwayat.
+4. Klik **Tandai Selesai** untuk menghentikan balasan. **Buka Kembali** mengaktifkan sesi itu lagi.
+
+Tanpa konfigurasi Supabase, server pengembangan menyediakan mode uji chat di memori. Di localhost inbox terbuka untuk uji coba jika `CHAT_ADMIN_KEY` kosong. Isi kunci tersebut untuk menguji login admin. Gunakan data uji saja. Pesan hilang saat server dimulai ulang. Mode ini tidak tersedia pada build produksi.
+
+### Chat dengan Supabase
+- Jalankan migrasi sampai `005_chat_pelanggan.sql`. Pada proyek yang sudah menjalankan 001–004, cukup jalankan 005. Migrasi ini mencabut akses langsung browser ke tabel chat dan mempertahankan pesan lama. Sesi pelanggan lama yang hanya menyimpan ID di localStorage perlu memulai percakapan baru.
+- Selain kedua variabel publik di bawah, siapkan `SUPABASE_SERVICE_ROLE_KEY` dan kunci acak panjang `CHAT_ADMIN_KEY` di server. Jangan gunakan awalan `NEXT_PUBLIC_` untuk kedua rahasia tersebut. Setelah mulai ulang, masukkan **kunci admin chat** di **Pesan masuk**. Jangan gunakan kunci service role untuk login.
+- Cookie HttpOnly pelanggan berlaku 30 hari di browser yang sama. Cookie inbox terpisah dan berlaku 8 jam. Gunakan HTTPS untuk produksi. **Salin tautan chat** hanya membagikan alamat `/chat`, tanpa ID atau riwayat pelanggan.
+- [Supabase Realtime Broadcast](https://supabase.com/docs/guides/realtime/broadcast) mengirim sinyal perubahan tanpa konten pesan. Browser mengambil data dari API. Jika Realtime terputus, percakapan diperbarui setiap 2,5 detik.
+- Pembatasan akses ini hanya berlaku pada chat. Dasbor dan API gudang lain masih menggunakan akses prototipe. Lindungi rute internal dan kebijakan tabel lainnya sebelum membuka aplikasi ke internet.
 
 ## Setup Database Supabase (PostgreSQL)
 1. Buat project baru di [Supabase](https://supabase.com).
@@ -33,6 +48,7 @@ Implementasi terpadu **FreshFlow AI** menggunakan **Next.js (App Router + TypeSc
    - `supabase/migrations/002_live_chat_client.sql`
    - `supabase/migrations/003_fitur_pengaman.sql`
    - `supabase/migrations/004_retur_bahan_baku.sql`
+   - `supabase/migrations/005_chat_pelanggan.sql`
 3. Salin `.env.example` menjadi `.env.local`:
    ```bash
    cp .env.example .env.local
@@ -52,5 +68,5 @@ Buka `http://localhost:3000`.
 2. Di **Vercel Project Settings → Environment Variables**, tambahkan:
    - `NEXT_PUBLIC_SUPABASE_URL`
    - `NEXT_PUBLIC_SUPABASE_ANON_KEY`
-   - (Opsional) `SUPABASE_SERVICE_ROLE_KEY`
+   - Untuk chat, `SUPABASE_SERVICE_ROLE_KEY` dan `CHAT_ADMIN_KEY` (khusus server)
 3. Deploy!

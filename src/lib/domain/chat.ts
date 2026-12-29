@@ -1,6 +1,16 @@
-import type { ChatMessage, ChatSessionWithPreview } from './types';
+import type { ChatMessage, ChatSession, ChatSessionWithPreview } from './types';
 
-export const CLIENT_CHAT_SESSION_STORAGE_KEY = 'freshflow_client_chat_session_id';
+export interface Conversation {
+  session: ChatSession;
+  messages: ChatMessage[];
+}
+
+export interface ChatAccess {
+  mode: 'local' | 'supabase' | 'disabled';
+  admin: boolean;
+  clientId: string | null;
+  preview: boolean;
+}
 
 /**
  * Menggabungkan daftar pesan tanpa duplikat ID dan mengurutkannya secara kronologis.
