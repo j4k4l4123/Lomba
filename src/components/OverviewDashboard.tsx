@@ -24,6 +24,7 @@ export interface OverviewNavigateTarget {
   auditFilter?: AuditStatusFilter;
   auditForm?: 'ingredient' | 'batch';
   createRecipe?: boolean;
+  forecastPlan?: { date: string; portions: Record<string, string> };
   safetySection?: 'price' | 'fallback' | 'anomaly' | 'reminders';
   batchId?: string;
   returnsSubTab?: 'list' | 'create' | 'suppliers';

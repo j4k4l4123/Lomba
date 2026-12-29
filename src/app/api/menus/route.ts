@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { localMenus, localQuery, localStockEnabled } from '@/lib/stock/local';
 import type { Ingredient, Menu, MenuWithRecipe, RecipeItem } from '@/lib/domain/types';
 import {
   apiError,
@@ -23,6 +24,7 @@ const createMenuSchema = z.object({
 });
 
 export async function GET() {
+  if (localStockEnabled()) return apiOk(await localMenus());
   const supabase = getSupabaseClient();
   if (!supabase) return apiSupabaseNotConfigured();
 
@@ -60,7 +62,7 @@ export async function GET() {
 
 export async function POST(request: Request) {
   const supabase = getSupabaseClient();
-  if (!supabase) return apiSupabaseNotConfigured();
+  if (!supabase && !localStockEnabled()) return apiSupabaseNotConfigured();
 
   let body: unknown;
   try {
@@ -78,6 +80,25 @@ export async function POST(request: Request) {
   const uniqueRecipeMap = new Map<string, number>();
   for (const item of parsed.data.recipe_items) {
     uniqueRecipeMap.set(item.ingredient_id, item.quantity_per_portion);
+  }
+
+  if (!supabase) {
+    try {
+      const [menu] = await localQuery(`
+        with m as (
+          insert into menus(name,description) values($1,$2) returning *
+        ), items as (
+          insert into recipe_items(menu_id,ingredient_id,quantity_per_portion)
+          select m.id, key::uuid, value::numeric from m, jsonb_each_text($3::jsonb) returning *
+        )
+        select to_jsonb(m) || jsonb_build_object('recipe_items', (select jsonb_agg(items) from items)) as data from m`,
+        [parsed.data.name, parsed.data.description || null, JSON.stringify(Object.fromEntries(uniqueRecipeMap))],
+      );
+      return apiOk(menu, 201);
+    } catch (error) {
+      if ((error as {code?: string}).code === '23505') return apiError('Nama menu sudah terdaftar', 409);
+      return apiError('Menu gagal disimpan. Periksa bahan dan takaran resep.', 400);
+    }
   }
 
   const { data: menuData, error: menuError } = await supabase

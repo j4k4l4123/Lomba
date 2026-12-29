@@ -12,20 +12,24 @@ import { useEffect, useRef, useState } from 'react';
 import type { BomCalculationResult, MenuWithRecipe } from '@/lib/domain/types';
 
 interface BomCalculatorTabProps {
-  supabaseConfigured: boolean;
+  storageReady: boolean;
+  forecastPortions?: Record<string, string>;
+  onForecast?: () => void;
   menus: MenuWithRecipe[];
   referenceDate: string;
   onOpenRecipes?: () => void;
 }
 
 export function BomCalculatorTab({
-  supabaseConfigured,
+  storageReady,
+  forecastPortions,
+  onForecast,
   menus,
   referenceDate,
   onOpenRecipes,
 }: BomCalculatorTabProps) {
   const [portionsByMenu, setPortionsByMenu] = useState<Record<string, string>>(
-    {},
+    forecastPortions ?? {},
   );
   const [calculating, setCalculating] = useState(false);
   const resultsRef = useRef<HTMLDivElement>(null);
@@ -108,6 +112,14 @@ export function BomCalculatorTab({
 
   return (
     <div className="space-y-5">
+      {forecastPortions && (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-emerald-50 p-4 text-sm text-emerald-900">
+          <p>Rencana dari prediksi <strong>{new Date(referenceDate).toLocaleDateString('id-ID', {
+            dateStyle: 'long', timeZone: 'Asia/Jakarta',
+          })}</strong>. Periksa porsi sebelum menghitung belanja. Stok dinilai pada tanggal ini.</p>
+          <button className="toolbar-button" type="button" onClick={onForecast}>Kembali ke prediksi</button>
+        </div>
+      )}
       {menus.length === 0 ? (
         <div className="rounded-2xl border border-dashed border-slate-300 bg-white p-12 text-center">
           <Calculator
@@ -247,7 +259,7 @@ Isi jumlah porsi yang akan dibuat. Stok layak pakai akan dikurangi dari kebutuha
             </p>
             <button
               type="submit"
-              disabled={!supabaseConfigured || calculating || totalInputPortions <= 0}
+              disabled={!storageReady || calculating || totalInputPortions <= 0}
               className="inline-flex h-10 items-center gap-2 rounded-xl bg-emerald-600 px-5 text-xs font-semibold text-white shadow-xs transition-[background-color,transform] duration-150 hover:bg-emerald-700 active:scale-[0.98] disabled:cursor-not-allowed disabled:bg-slate-200 disabled:text-slate-600"
             >
               <Calculator className="h-4 w-4" aria-hidden="true" />

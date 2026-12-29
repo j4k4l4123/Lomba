@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { localQuery, localStockEnabled } from '@/lib/stock/local';
 import {
   apiError,
   apiOk,
@@ -13,7 +14,6 @@ export async function DELETE(
   context: { params: Promise<{ id: string }> },
 ) {
   const supabase = getSupabaseClient();
-  if (!supabase) return apiSupabaseNotConfigured();
 
   const { id } = await context.params;
   const parsedId = uuidSchema.safeParse(id);
@@ -21,6 +21,11 @@ export async function DELETE(
     return apiError('ID menu tidak valid', 400);
   }
 
+  if (localStockEnabled()) {
+    const [deletedId] = await localQuery('delete from menus where id=$1 returning id as data', [id]);
+    return deletedId ? apiOk({ deletedId }) : apiError('Menu tidak ditemukan.', 404);
+  }
+  if (!supabase) return apiSupabaseNotConfigured();
   const { error } = await supabase
     .from('menus')
     .delete()

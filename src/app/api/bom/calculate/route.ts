@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { localBatches, localIngredients, localMenus, localStockEnabled } from '@/lib/stock/local';
 import { calculateBomNeeds } from '@/lib/domain/bom-calculator';
 import { auditInventory, getTodayIsoDate } from '@/lib/domain/inventory-audit';
 import type {
@@ -33,7 +34,7 @@ const calculateBomSchema = z.object({
 
 export async function POST(request: Request) {
   const supabase = getSupabaseClient();
-  if (!supabase) return apiSupabaseNotConfigured();
+  if (!supabase && !localStockEnabled()) return apiSupabaseNotConfigured();
 
   let body: unknown;
   try {
@@ -48,6 +49,14 @@ export async function POST(request: Request) {
   }
 
   const referenceDate = parsed.data.referenceDate ?? getTodayIsoDate();
+
+  if (!supabase) {
+    const menus = await localMenus();
+    const audit = auditInventory(await localIngredients(), await localBatches(), referenceDate);
+    return apiOk(calculateBomNeeds(
+      parsed.data.portions, menus, menus.flatMap(menu => menu.recipe_items), audit.items, referenceDate,
+    ));
+  }
 
   const [ingredientsRes, batchesRes, menusRes, recipeItemsRes] =
     await Promise.all([

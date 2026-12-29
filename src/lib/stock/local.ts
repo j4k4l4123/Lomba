@@ -1,7 +1,7 @@
 import type { PGlite } from '@electric-sql/pglite';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import type { Ingredient, InventoryBatch } from '@/lib/domain/types';
+import type { Ingredient, InventoryBatch, MenuWithRecipe } from '@/lib/domain/types';
 
 export function localStockEnabled() {
   return process.env.NODE_ENV === 'development' &&
@@ -24,14 +24,16 @@ export async function createStockPreview() {
 
 const runtime = globalThis as typeof globalThis & {
   stockPreview?: Promise<PGlite>;
-  stockReady?: Promise<PGlite>;
+  warehouseReady?: Promise<PGlite>;
   scheduledStock?: boolean;
 };
 
 // Reuse the in-memory warehouse and a single server timer across hot reloads.
 async function startLocalScheduler() {
   const db = await (runtime.stockPreview ??= createStockPreview());
-  await db.exec(await readFile(join(process.cwd(), 'supabase/migrations/007_otomasi_gudang.sql'), 'utf8'));
+  for (const file of ['003_fitur_pengaman.sql', '007_otomasi_gudang.sql']) {
+    await db.exec(await readFile(join(process.cwd(), 'supabase/migrations', file), 'utf8'));
+  }
   if (!process.env.VITEST && !runtime.scheduledStock) {
     const tick = () => db.query('select public.run_stock_check(false)');
     await tick();
@@ -45,7 +47,7 @@ async function startLocalScheduler() {
 
 export async function localQuery<T>(sql: string, params: unknown[] = []) {
   if (!localStockEnabled()) throw new Error('Mode lokal tidak aktif.');
-  const db = await (runtime.stockReady ??= startLocalScheduler());
+  const db = await (runtime.warehouseReady ??= startLocalScheduler());
   const result = await db.query<{ data: T }>(sql, params);
   return result.rows.map(row => row.data);
 }
@@ -57,4 +59,12 @@ export function localIngredients() {
 
 export function localBatches() {
   return localQuery<InventoryBatch>('select to_jsonb(b) as data from inventory_batches b order by expires_at');
+}
+
+export function localMenus() {
+  return localQuery<MenuWithRecipe>(`
+    select to_jsonb(m) || jsonb_build_object('recipe_items', coalesce((
+      select jsonb_agg(to_jsonb(r) || jsonb_build_object('ingredient', to_jsonb(i)) order by i.name)
+      from recipe_items r join ingredients i on i.id=r.ingredient_id where r.menu_id=m.id
+    ), '[]'::jsonb)) as data from menus m order by m.name`);
 }

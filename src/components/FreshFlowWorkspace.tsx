@@ -15,6 +15,7 @@ import { BomCalculatorTab } from './BomCalculatorTab';
 import { ClientChatWidget } from './ClientChatWidget';
 import { LiveChatTab } from './LiveChatTab';
 import { AutomationTab } from './AutomationTab';
+import { ForecastTab } from './ForecastTab';
 import {
   OverviewDashboard,
   type OverviewNavigateTarget,
@@ -108,10 +109,15 @@ export function FreshFlowWorkspace() {
     if (!isConfigured) {
       const localStock = statusJson.data.localStock === true;
       let localAudit: { items: InventoryAuditItem[]; summary: InventoryAuditSummary } | undefined;
+      let localMenus: MenuWithRecipe[] = [];
       if (localStock) {
-        const res = await fetch('/api/inventory/audit?date=' + encodeURIComponent(dateToAudit));
-        if (!res.ok) throw new Error('Gagal memuat gudang lokal.');
+        const [res, menuRes] = await Promise.all([
+          fetch('/api/inventory/audit?date=' + encodeURIComponent(dateToAudit)),
+          fetch('/api/menus'),
+        ]);
+        if (!res.ok || !menuRes.ok) throw new Error('Gagal memuat gudang atau menu lokal.');
         localAudit = (await res.json()).data;
+        localMenus = (await menuRes.json()).data;
       }
       return {
         isConfigured: false,
@@ -127,7 +133,7 @@ export function FreshFlowWorkspace() {
           expiredBatchesCount: 0,
           criticalIngredientsCount: 0,
         },
-        menus: [] as MenuWithRecipe[],
+        menus: localMenus,
         suppliers: [] as Supplier[],
         returns: [] as SupplierReturnWithDetails[],
         returnSummary: EMPTY_RETURN_SUMMARY,
@@ -367,6 +373,8 @@ export function FreshFlowWorkspace() {
     chat: { count: openChatCount, label: 'percakapan terbuka' },
   };
   const currentDate = summary.referenceDate === referenceDate;
+  const localTab = localStock && ['audit', 'recipes', 'forecast', 'bom'].includes(activeTab);
+  const showDate = activeTab !== 'automation' && activeTab !== 'forecast' && !target.forecastPlan;
 
   return (
     <div className="flex min-h-screen w-full">
@@ -390,7 +398,7 @@ export function FreshFlowWorkspace() {
               className="mr-auto text-xl font-bold tracking-tight outline-none sm:text-2xl">
               {TAB_META[activeTab].title}
             </h1>
-            {activeTab !== 'automation' && <div className="order-last flex w-full items-center gap-2 sm:order-none sm:w-auto">
+            {showDate && <div className="order-last flex w-full items-center gap-2 sm:order-none sm:w-auto">
               <label className="toolbar-button h-11 flex-1 cursor-pointer justify-between py-0 focus-within:border-emerald-700">
                 <span className="text-xs text-slate-500 max-[355px]:sr-only sm:sr-only xl:not-sr-only">Tanggal audit</span>
                 <input id="global-audit-date" type="date" value={referenceDate}
@@ -417,15 +425,16 @@ export function FreshFlowWorkspace() {
             <section className="panel space-y-3 p-6">
               <h2 className="text-xl font-bold">Gudang lokal</h2>
               <p>{summary.totalIngredients} bahan · {summary.usableBatchesCount} batch layak pakai · {summary.criticalIngredientsCount} bahan kritis</p>
-              <p className="text-sm text-slate-600">Stok gudang, pemicu otomatis, dan chat bisa dicoba tanpa Supabase. Data uji hilang saat server dimulai ulang.</p>
+              <p className="text-sm text-slate-600">Coba stok, pemicu otomatis, prediksi permintaan, rencana belanja, dan chat tanpa Supabase. Data uji hilang saat server dimulai ulang.</p>
               <div className="flex flex-wrap gap-3">
                 <button className="primary-button" onClick={() => handleNavigate({ tab: 'audit' })}>Buka stok gudang</button>
                 <button className="toolbar-button" onClick={() => handleNavigate({ tab: 'automation' })}>Pemicu otomatis</button>
+                <button className="toolbar-button" onClick={() => handleNavigate({ tab: 'forecast' })}>Prediksi permintaan</button>
               </div>
             </section>
           )}
           {!loading && !loadError && !supabaseConfigured && activeTab !== 'chat' && activeTab !== 'automation' &&
-            !(localStock && (activeTab === 'audit' || activeTab === 'overview')) && (
+            !localTab && !(localStock && activeTab === 'overview') && (
             <section className="panel space-y-3 p-6">
               <h2 className="text-xl font-bold">Koneksi data belum diatur</h2>
               <p>Hubungi pengelola untuk menghubungkan Supabase, lalu muat ulang data.</p>
@@ -462,7 +471,7 @@ export function FreshFlowWorkspace() {
           )}
           {activeTab === 'chat' && <LiveChatTab onOpenCountChange={setOpenChatCount} />}
           {activeTab === 'automation' && <AutomationTab onWarehouse={() => handleNavigate({ tab: 'audit' })} />}
-          {(supabaseConfigured || (localStock && activeTab === 'audit')) && activeTab !== 'chat' && activeTab !== 'automation' && (
+          {(supabaseConfigured || localTab) && activeTab !== 'chat' && activeTab !== 'automation' && (
             <div hidden={!currentDate}>
               {localStock && <p className="mb-4 rounded-xl bg-amber-50 px-4 py-3 text-sm text-amber-900">Mode uji lokal · Stok dan riwayat hilang saat server dimulai ulang.</p>}
               {activeTab === 'overview' && (
@@ -496,7 +505,7 @@ export function FreshFlowWorkspace() {
               {activeTab === 'recipes' && (
                 <RecipesTab
                   createOnOpen={target.createRecipe}
-                  supabaseConfigured={supabaseConfigured}
+                  storageReady={supabaseConfigured || localStock}
                   ingredients={ingredients}
                   menus={menus}
                   onRefresh={loadWorkspaceData}
@@ -507,11 +516,22 @@ export function FreshFlowWorkspace() {
                 />
               )}
 
+              {activeTab === 'forecast' && (
+                <ForecastTab
+                  menus={menus}
+                  onCreateMenu={() => handleNavigate({ tab: 'recipes', createRecipe: ingredients.length > 0 })}
+                  onPlan={(date, portions) => handleNavigate({ tab: 'bom', forecastPlan: { date, portions } })}
+                />
+              )}
+
               {activeTab === 'bom' && (
                 <BomCalculatorTab
-                  supabaseConfigured={supabaseConfigured}
+                  key={target.forecastPlan?.date ?? 'manual'}
+                  storageReady={supabaseConfigured || localStock}
                   menus={menus}
-                  referenceDate={referenceDate}
+                  referenceDate={target.forecastPlan?.date ?? referenceDate}
+                  forecastPortions={target.forecastPlan?.portions}
+                  onForecast={() => handleNavigate({ tab: 'forecast' })}
                   onOpenRecipes={() => handleNavigate({ tab: 'recipes', createRecipe: ingredients.length > 0 })}
                 />
               )}

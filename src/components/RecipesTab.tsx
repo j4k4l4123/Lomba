@@ -14,7 +14,7 @@ import { useEffect, useMemo, useState } from 'react';
 import type { Ingredient, MenuWithRecipe } from '@/lib/domain/types';
 
 interface RecipesTabProps {
-  supabaseConfigured: boolean;
+  storageReady: boolean;
   ingredients: Ingredient[];
   menus: MenuWithRecipe[];
   onRefresh: () => Promise<void>;
@@ -37,7 +37,7 @@ function createRecipeRow(ingredientId = ''): DraftRecipeRow {
 }
 
 export function RecipesTab({
-  supabaseConfigured,
+  storageReady,
   ingredients,
   menus,
   onRefresh,
@@ -220,7 +220,7 @@ export function RecipesTab({
               type="button"
               onClick={() => setShowCreateForm((prev) => !prev)}
               aria-expanded={showCreateForm}
-              disabled={!supabaseConfigured || ingredients.length === 0}
+              disabled={!storageReady || ingredients.length === 0}
               className="inline-flex h-10 items-center gap-2 rounded-xl bg-emerald-600 px-4 text-xs font-semibold text-white shadow-xs transition-[background-color,transform] duration-150 hover:bg-emerald-700 active:scale-[0.98] disabled:cursor-not-allowed disabled:bg-slate-300"
             >
               {showCreateForm ? <X size={16} /> : <Plus size={16} />}
@@ -428,7 +428,7 @@ export function RecipesTab({
               </button>
               <button
                 type="submit"
-                disabled={!supabaseConfigured || submitting}
+                disabled={!storageReady || submitting}
                 className="inline-flex h-10 items-center gap-2 rounded-xl bg-emerald-600 px-5 text-xs font-semibold text-white transition-[background-color,transform] duration-150 hover:bg-emerald-700 active:scale-[0.98] disabled:bg-slate-300"
               >
                 <Plus className="h-4 w-4" aria-hidden="true" />

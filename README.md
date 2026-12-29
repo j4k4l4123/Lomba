@@ -52,6 +52,18 @@ Untuk Supabase, jalankan `007_otomasi_gudang.sql` setelah 006. Migrasi mendaftar
 
 Di server, isi `SUPABASE_SERVICE_ROLE_KEY` dan kunci acak panjang `AUTOMATION_ADMIN_KEY`. Masukkan hanya kunci admin otomasi saat menyimpan pengaturan atau memeriksa manual. Seperti data stok, riwayat dapat dibaca pengunjung dasbor. Batasi akses dasbor ke tim internal.
 
+## Prediksi permintaan
+
+1. Buat menu di **Dapur → Menu & resep**. Buka **Prediksi permintaan** lalu catat penjualan per transaksi. Transaksi dari **Pengadaan** yang memiliki menu ikut terbaca, jadi cukup masukkan satu kali.
+2. Pilih salah satu tanggal pada grafik tujuh hari mulai besok. Buka **Dasar prediksi** untuk melihat total penjualan per hari, jumlah transaksi yang disaring, dan perbandingan metode jika datanya cukup.
+3. Pilih **Gunakan di rencana belanja** untuk membawa porsi menu yang punya resep. Koreksi jumlahnya bila perlu, tambahkan pesanan khusus, lalu pilih **Hitung belanja**. Stok dinilai pada tanggal pilihan. Saldo gudang dan tanggal audit utama tetap sama.
+
+Agen menghitung ulang saat halaman prediksi dibuka, setelah mencatat penjualan, atau saat memilih **Muat ulang**. Agen memakai 28 hari penuh terakhir di WIB. Penyaring per menu mengeluarkan katering, acara, partai besar, penanda anomali manual, dan transaksi di atas tiga kali median bila tersedia minimal tiga transaksi reguler. Hari tanpa catatan dilewati. Akibatnya, perkiraan bisa terlalu tinggi untuk menu yang jarang laku.
+
+Perkiraan awal memakai rata-rata hingga tujuh hari penjualan terbaru per menu. Agen membandingkan selisih absolut rata-rata metode ini dengan pola hari yang sama dalam seminggu. Setiap hari pembanding hanya memakai total harian sebelumnya. Metode mingguan dipilih bila selisihnya lebih kecil, ada minimal tiga hari pembanding, dan ada sedikitnya dua catatan untuk hari yang dituju. Menu tanpa penjualan reguler tidak diberi angka. Data kurang dari tujuh hari atau tanpa penjualan reguler dalam seminggu terakhir ditandai **Data terbatas**.
+
+Perhitungan berjalan di server tanpa layanan AI eksternal. Supabase menggunakan tabel dari migrasi 001 dan 003. Mode lokal menggunakan database sementara yang sama dengan gudang. Menu, resep, dan transaksi uji hilang saat server dimulai ulang.
+
 ## Coba chat di dua tab
 1. Jalankan `npm run dev` dan buka [dasbor](http://localhost:3000/). Pilih **Pesan masuk** di menu Komunikasi.
 2. Klik **Buka chat pelanggan**. Masukkan nama dan pesan pertama, lalu pilih **Mulai percakapan**.

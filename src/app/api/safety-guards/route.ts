@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { localQuery, localStockEnabled } from '@/lib/stock/local';
 import { getTodayIsoDate } from '@/lib/domain/inventory-audit';
 import {
   detectPriceSpike,
@@ -69,8 +70,8 @@ const safetyGuardActionSchema = z.discriminatedUnion('action', [
   z.object({
     action: z.literal('create_sales_transaction'),
     menu_id: z.string().uuid('ID menu tidak valid').nullable().optional(),
-    order_date: z.string().regex(isoDateRegex, 'Format tanggal harus YYYY-MM-DD'),
-    portions: z.coerce.number().int().min(1, 'Jumlah porsi minimal 1'),
+    order_date: z.iso.date('Tanggal transaksi tidak valid'),
+    portions: z.coerce.number().int().min(1, 'Jumlah porsi minimal 1').max(2147483647),
     order_type: z.enum(['regular', 'catering', 'event', 'bulk']).default('regular'),
     customer_label: z.string().trim().nullable().optional(),
     is_anomaly: z.boolean().default(false),
@@ -206,7 +207,7 @@ export async function GET(request: Request) {
 
 export async function POST(request: Request) {
   const supabase = getSupabaseClient();
-  if (!supabase) return apiSupabaseNotConfigured();
+  if (!supabase && !localStockEnabled()) return apiSupabaseNotConfigured();
 
   let body: unknown;
   try {
@@ -221,6 +222,21 @@ export async function POST(request: Request) {
   }
 
   const payload = parsed.data;
+
+  if (!supabase) {
+    if (payload.action !== 'create_sales_transaction') return apiSupabaseNotConfigured();
+    try {
+      const [sale] = await localQuery(
+        `insert into sales_transactions(menu_id,order_date,portions,order_type,is_anomaly,customer_label,anomaly_reason,notes)
+         values($1,$2,$3,$4,$5,$6,$7,$8) returning to_jsonb(sales_transactions) as data`,
+        [payload.menu_id ?? null, payload.order_date, payload.portions, payload.order_type, payload.is_anomaly,
+          payload.customer_label || null, payload.anomaly_reason || null, payload.notes || null],
+      );
+      return apiOk(sale, 201);
+    } catch {
+      return apiError('Penjualan gagal disimpan. Periksa menu dan jumlah porsi.', 400);
+    }
+  }
 
   try {
     switch (payload.action) {
