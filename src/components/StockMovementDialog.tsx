@@ -2,11 +2,11 @@
 
 import { ArrowRight, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
-import { planMovement, todayWib, type Movement } from '@/lib/domain/stock';
+import { planMovement, stockMoney, todayWib, type Movement } from '@/lib/domain/stock';
 import { round3 } from '@/lib/domain/inventory-audit';
 import type { InventoryAuditItem } from '@/lib/domain/types';
 
-export type StockSelection = { item: InventoryAuditItem; batchId?: string };
+export type StockSelection = { item: InventoryAuditItem; batchId?: string; kind?: Movement['kind'] };
 
 interface Props {
   selection: StockSelection;
@@ -17,11 +17,12 @@ interface Props {
 
 const field = 'mt-1.5 block w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm font-normal';
 const number = new Intl.NumberFormat('id-ID', { maximumFractionDigits: 3 });
+const labels = { out: 'Digunakan', waste: 'Terbuang', count: 'Koreksi' };
 
 export function StockMovementDialog({ selection, onClose, onSaved, onRefresh }: Props) {
   const dialog = useRef<HTMLDialogElement>(null);
   const { ingredient, batches } = selection.item;
-  const [kind, setKind] = useState<Movement['kind']>(selection.batchId ? 'count' : 'out');
+  const [kind, setKind] = useState<Movement['kind']>(selection.kind ?? (selection.batchId ? 'count' : 'out'));
   const [batchId, setBatchId] = useState(selection.batchId ?? '');
   const [input, setInput] = useState('');
   const [notes, setNotes] = useState('');
@@ -37,11 +38,15 @@ export function StockMovementDialog({ selection, onClose, onSaved, onRefresh }: 
 
   const today = todayWib();
   const counting = kind === 'count';
-  const options = batches.filter(b => counting || b.expires_at >= today);
+  const wasting = kind === 'waste';
+  const options = batches.filter(b => kind !== 'out' || b.expires_at >= today);
   const batch = options.find(b => b.id === batchId);
   const available = batch?.quantity ?? round3(options.reduce((sum, b) => sum + b.quantity, 0));
   const amount = input === '' ? NaN : Number(input);
-  const changes = planMovement(batches, kind, batchId, amount, today);
+  const changes = planMovement(batches, kind, batchId, amount, today).map(change => ({
+    ...change, unit_cost: batches.find(b => b.id === change.batch_id)?.unit_cost ?? null,
+  }));
+  const costs = changes.map(c => c.unit_cost == null ? null : round3(c.before_qty - c.after_qty) * c.unit_cost);
   const format = (value: number) => number.format(value) + ' ' + ingredient.unit;
   const difference = round3(changes.reduce((sum,c) => sum + c.after_qty - c.before_qty, 0));
   const invalid = !counting && !options.length ? 'Tidak ada stok layak pakai hari ini.'
@@ -52,7 +57,7 @@ export function StockMovementDialog({ selection, onClose, onSaved, onRefresh }: 
 
   async function save(event: React.FormEvent) {
     event.preventDefault();
-    if (!changes.length || saving || conflict || (counting && !notes.trim())) return;
+    if (!changes.length || saving || conflict || (kind !== 'out' && !notes.trim())) return;
     setSaving(true);
     setError('');
     try {
@@ -66,7 +71,7 @@ export function StockMovementDialog({ selection, onClose, onSaved, onRefresh }: 
         setError(result.error ?? 'Gagal mencatat perubahan stok.');
         return;
       }
-      onSaved(`${ingredient.name} · ${counting ? 'Koreksi' : 'Stok keluar'} ${difference > 0 ? '+' : ''}${format(difference)} dari ${changes.length} batch.`);
+      onSaved(`${ingredient.name} · ${labels[kind]} ${counting && difference > 0 ? '+' : ''}${format(counting ? difference : -difference)} dari ${changes.length} batch.`);
     } catch {
       setError('Status penyimpanan belum diketahui. Periksa riwayat sebelum mencoba lagi.');
       setConflict(true);
@@ -78,7 +83,7 @@ export function StockMovementDialog({ selection, onClose, onSaved, onRefresh }: 
   return (
     <dialog ref={dialog} aria-labelledby="stock-title" onCancel={e => { e.preventDefault(); if (!saving) onClose(); }}
       className="fixed inset-0 m-auto max-h-[92dvh] w-[32rem] max-w-[94vw] overflow-y-auto rounded-2xl bg-white text-slate-900 shadow-xl backdrop:bg-slate-950/40">
-      <form onSubmit={save} className="space-y-4 p-5 sm:p-6">
+      <form onSubmit={save} className="space-y-3 px-5 pt-5 sm:px-6">
         <header className="flex items-start justify-between gap-3">
           <div>
             <p className="text-xs font-medium text-emerald-700">Mutasi hari ini · {today} WIB</p>
@@ -86,9 +91,9 @@ export function StockMovementDialog({ selection, onClose, onSaved, onRefresh }: 
           </div>
           <button type="button" aria-label="Tutup mutasi" disabled={saving} onClick={onClose} className="toolbar-button"><X size={18} /></button>
         </header>
-        <fieldset disabled={saving || conflict} className="space-y-4">
+        <fieldset disabled={saving || conflict} className="min-w-0 space-y-3">
           <div className="flex gap-1 rounded-xl bg-slate-100 p-1">
-            {(['out', 'count'] as const).map(action => (
+            {(['out', 'waste', 'count'] as const).map(action => (
               <button key={action} type="button" aria-pressed={kind === action}
                 className="flex-1 rounded-lg text-sm font-semibold text-slate-600 aria-pressed:bg-white aria-pressed:text-emerald-700 aria-pressed:shadow-sm"
                 onClick={() => {
@@ -96,12 +101,12 @@ export function StockMovementDialog({ selection, onClose, onSaved, onRefresh }: 
                   setKind(action);
                   setBatchId(action === 'out' ? '' : (selection.batchId || batches[0].id));
                   setInput(''); setNotes(''); setError('');
-                }}>{action === 'out' ? 'Stok keluar' : 'Koreksi stok'}</button>
+                }}>{labels[action]}</button>
             ))}
           </div>
           <label className="block text-sm font-semibold">Batch penyimpanan
             <select className={field} value={batchId} onChange={e => {setBatchId(e.target.value); setInput('');}}>
-              {!counting && <option value="">Otomatis · Kedaluwarsa terdekat dulu</option>}
+              {kind === 'out' && <option value="">Otomatis · Kedaluwarsa terdekat dulu</option>}
               {options.map(b => (
                 <option key={b.id} value={b.id}>
                   {b.storage_location} · {b.expires_at} · {format(b.quantity)} · #{b.id.slice(0,6)}
@@ -110,11 +115,14 @@ export function StockMovementDialog({ selection, onClose, onSaved, onRefresh }: 
             </select>
           </label>
           <p className="text-sm text-slate-600">
-            {counting ? 'Saldo batch saat ini' : 'Tersedia hari ini'} <strong>{format(available)}</strong>
-            {counting && batch && batch.expires_at < today && ' · Sudah kedaluwarsa'}
+            {kind === 'out' ? 'Tersedia hari ini' : 'Saldo batch saat ini'} <strong>{format(available)}</strong>
+            {batch && batch.expires_at < today && ' · Sudah kedaluwarsa'}
           </p>
+          {wasting && <p className="text-xs text-amber-900">
+            Gunakan menu Retur untuk bahan yang dikembalikan ke pemasok.
+          </p>}
           <label className="block text-sm font-semibold">
-            {counting ? 'Jumlah fisik setelah dihitung' : 'Jumlah keluar'} ({ingredient.unit})
+            {counting ? 'Jumlah fisik setelah dihitung' : wasting ? 'Jumlah terbuang' : 'Jumlah digunakan'} ({ingredient.unit})
             <input className={field} required type="number" inputMode="decimal" step="0.001"
               min={counting ? 0 : 0.001} max={counting ? 999999999.999 : available}
               value={input} onChange={e => setInput(e.target.value)} placeholder="0" />
@@ -134,24 +142,28 @@ export function StockMovementDialog({ selection, onClose, onSaved, onRefresh }: 
                   </div>
                 );
               })}
+              {!counting && <p className="font-medium">{wasting ? 'Nilai terbuang' : 'Biaya pemakaian'} · {costs.includes(null)
+                ? 'Harga batch belum lengkap' : stockMoney.format(costs.reduce<number>((sum, n) => sum + (n ?? 0), 0))}</p>}
               {changes.some(c => !c.after_qty) && <p className="text-xs">Batch yang habis hanya akan tampil di riwayat.</p>}
             </section>
           )}
           <label className="block text-sm font-semibold">
-            {counting ? 'Alasan koreksi' : 'Catatan (opsional)'}
-            <input className={field} required={counting} maxLength={250} value={notes}
-              onChange={e => setNotes(e.target.value)} placeholder={counting ? 'Contoh: hasil stok opname' : 'Contoh: dikirim ke dapur'} />
+            {counting ? 'Alasan koreksi' : wasting ? 'Alasan dibuang' : 'Catatan (opsional)'}
+            <input className={field} required={kind !== 'out'} maxLength={250} value={notes}
+              onChange={e => setNotes(e.target.value)} placeholder={counting ? 'Hasil stok opname' : wasting ? 'Misalnya rusak atau kedaluwarsa' : 'Digunakan di dapur'} />
           </label>
         </fieldset>
-        {error && <p role="alert" className="text-sm text-rose-700">{error}</p>}
-        {conflict ? (
-          <button type="button" className="toolbar-button w-full" onClick={() => {onClose(); void onRefresh();}}>Muat ulang stok</button>
-        ) : (
-          <button type="submit" className="primary-button w-full"
-            disabled={saving || !changes.length || (counting && !notes.trim())}>
-            {saving ? 'Menyimpan…' : counting ? 'Simpan koreksi' : 'Simpan stok keluar'}
-          </button>
-        )}
+        <footer className="sticky bottom-0 space-y-2 border-t border-slate-200 bg-white pt-3 pb-4">
+          {error && <p role="alert" className="text-sm text-rose-700">{error}</p>}
+          {conflict ? (
+            <button type="button" className="toolbar-button w-full" onClick={() => {onClose(); void onRefresh();}}>Muat ulang stok</button>
+          ) : (
+            <button type="submit" className="primary-button w-full"
+              disabled={saving || !changes.length || (kind !== 'out' && !notes.trim())}>
+              {saving ? 'Menyimpan…' : counting ? 'Simpan koreksi' : wasting ? 'Catat bahan terbuang' : 'Simpan pemakaian'}
+            </button>
+          )}
+        </footer>
       </form>
     </dialog>
   );

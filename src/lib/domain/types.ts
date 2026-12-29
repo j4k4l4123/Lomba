@@ -20,6 +20,7 @@ export interface InventoryBatch {
   id: string;
   ingredient_id: string;
   quantity: number;
+  unit_cost?: number | null;
   expires_at: string; // YYYY-MM-DD
   storage_location: string;
   notes?: string | null;
@@ -190,6 +191,7 @@ export interface SupplierReturnItem {
   unit_price: number;
   reason: ReturnReason;
   condition_notes?: string | null;
+  deduct_on_submit?: boolean;
   deducted_from_batch: boolean;
   created_at?: string;
 }

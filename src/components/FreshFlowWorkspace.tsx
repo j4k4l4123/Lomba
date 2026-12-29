@@ -26,6 +26,7 @@ import { RecipesTab } from './RecipesTab';
 import { SafetyGuardsTab } from './SafetyGuardsTab';
 import { SupplierReturnsTab } from './SupplierReturnsTab';
 import { WarehouseAuditTab } from './WarehouseAuditTab';
+import { WarehouseReportTab } from './WarehouseReportTab';
 import { matchesAuditFilter } from '@/lib/domain/audit-filters';
 import { todayWib } from '@/lib/domain/stock';
 import {
@@ -107,26 +108,16 @@ export function FreshFlowWorkspace() {
     }
     const isConfigured = Boolean(statusJson?.data?.configured);
 
-    if (!isConfigured) {
-      const localStock = statusJson.data.localStock === true;
-      let localAudit: { items: InventoryAuditItem[]; summary: InventoryAuditSummary } | undefined;
-      let localMenus: MenuWithRecipe[] = [];
-      if (localStock) {
-        const [res, menuRes] = await Promise.all([
-          fetch('/api/inventory/audit?date=' + encodeURIComponent(dateToAudit)),
-          fetch('/api/menus'),
-        ]);
-        if (!res.ok || !menuRes.ok) throw new Error('Gagal memuat gudang atau menu lokal.');
-        localAudit = (await res.json()).data;
-        localMenus = (await menuRes.json()).data;
-      }
+    const localStock = statusJson.data.localStock === true;
+
+    if (!isConfigured && !localStock) {
       return {
-        isConfigured: false,
+        isConfigured,
         localStock,
         unavailable: [],
-        ingredients: localAudit?.items.map(item => item.ingredient) ?? [],
-        auditItems: localAudit?.items ?? [],
-        summary: localAudit?.summary ?? {
+        ingredients: [],
+        auditItems: [],
+        summary: {
           referenceDate: dateToAudit,
           totalIngredients: 0,
           usableBatchesCount: 0,
@@ -134,7 +125,7 @@ export function FreshFlowWorkspace() {
           expiredBatchesCount: 0,
           criticalIngredientsCount: 0,
         },
-        menus: localMenus,
+        menus: [],
         suppliers: [] as Supplier[],
         returns: [] as SupplierReturnWithDetails[],
         returnSummary: EMPTY_RETURN_SUMMARY,
@@ -237,8 +228,8 @@ export function FreshFlowWorkspace() {
     }
 
     return {
-      isConfigured: true,
-      localStock: false,
+      isConfigured,
+      localStock,
       unavailable,
       ingredients: ingJson.data as Ingredient[],
       auditItems: auditJson.data.items as InventoryAuditItem[],
@@ -374,15 +365,15 @@ export function FreshFlowWorkspace() {
     chat: { count: openChatCount, label: 'percakapan terbuka' },
   };
   const currentDate = summary.referenceDate === referenceDate;
-  const localTab = localStock && ['audit', 'recipes', 'forecast', 'bom', 'safety', 'books'].includes(activeTab);
-  const showDate = !['automation', 'forecast', 'books'].includes(activeTab) && !target.forecastPlan;
+  const storageReady = supabaseConfigured || localStock;
+  const showDate = !['automation', 'forecast', 'books', 'report'].includes(activeTab) && !target.forecastPlan;
 
   return (
     <div className="flex min-h-screen w-full">
       <WorkspaceSidebar
         activeTab={activeTab}
         onSelectTab={tab => handleNavigate({ tab })}
-        badges={(supabaseConfigured || localStock) && currentDate ? badges : { chat: badges.chat }}
+        badges={storageReady && currentDate ? badges : { chat: badges.chat }}
         mobileOpen={mobileMenuOpen}
         onCloseMobile={() => setMobileMenuOpen(false)}
       />
@@ -417,28 +408,12 @@ export function FreshFlowWorkspace() {
         </header>
         <main className="mx-auto w-full max-w-7xl space-y-6 px-4 pt-5 pb-14 sm:px-6 sm:pt-7 xl:px-10">
           {loading && (
-            <div role="status" className={supabaseConfigured && currentDate ? 'sr-only' : 'panel flex items-center gap-3 p-6'}>
+            <div role="status" className={storageReady && currentDate ? 'sr-only' : 'panel flex items-center gap-3 p-6'}>
               <RefreshCw size={18} className="animate-spin" aria-hidden="true" />
               Memuat data dapur…
             </div>
           )}
-          {localStock && activeTab === 'overview' && (
-            <section className="panel space-y-3 p-6">
-              <h2 className="text-xl font-bold">Gudang lokal</h2>
-              <p>{summary.totalIngredients} bahan · {summary.usableBatchesCount} batch layak pakai · {summary.criticalIngredientsCount} bahan kritis</p>
-              <p className="text-sm text-slate-600">Coba alur dari stok dan prediksi hingga pengadaan dan pembukuan. Data uji hilang saat server dimulai ulang.</p>
-              <div className="flex flex-wrap gap-3">
-                <button className="primary-button" onClick={() => handleNavigate({ tab: 'audit' })}>Buka stok gudang</button>
-                <button className="toolbar-button" onClick={() => handleNavigate({ tab: 'automation' })}>Pemicu otomatis</button>
-                <button className="toolbar-button" onClick={() => handleNavigate({ tab: 'forecast' })}>Prediksi permintaan</button>
-                <button className="toolbar-button" onClick={() => handleNavigate({ tab: 'safety', safetySection: 'orders' })}>Draf &amp; persetujuan</button>
-                <button className="toolbar-button" onClick={() => handleNavigate({ tab: 'books' })}>Pembukuan</button>
-                <button className="toolbar-button" onClick={() => handleNavigate({ tab: 'safety', safetySection: 'price' })}>Pengaman harga</button>
-              </div>
-            </section>
-          )}
-          {!loading && !loadError && !supabaseConfigured && activeTab !== 'chat' && activeTab !== 'automation' &&
-            !localTab && !(localStock && activeTab === 'overview') && (
+          {!loading && !loadError && !storageReady && activeTab !== 'chat' && activeTab !== 'automation' && (
             <section className="panel space-y-3 p-6">
               <h2 className="text-xl font-bold">Koneksi data belum diatur</h2>
               <p>Hubungi pengelola untuk menghubungkan Supabase, lalu muat ulang data.</p>
@@ -446,7 +421,8 @@ export function FreshFlowWorkspace() {
                 <summary className="font-semibold text-emerald-700">Petunjuk untuk pengelola</summary>
                 <ol className="mt-2 list-decimal space-y-1 pl-5">
                   <li>Salin <code>.env.example</code> ke <code>.env.local</code>. Isi <code>NEXT_PUBLIC_SUPABASE_URL</code> dan <code>NEXT_PUBLIC_SUPABASE_ANON_KEY</code>.</li>
-                  <li>Jalankan migrasi 001 sampai 010 dari folder <code>supabase/migrations</code> secara berurutan di SQL Editor Supabase.</li>
+                  <li>Jalankan migrasi 001 sampai 012 dari folder <code>supabase/migrations</code> secara berurutan di SQL Editor Supabase.</li>
+                  <li>Untuk retur, isi <code>SUPABASE_SERVICE_ROLE_KEY</code> di server.</li>
                   <li>Untuk pembukuan, isi <code>SUPABASE_SERVICE_ROLE_KEY</code> dan <code>BOOKKEEPING_KEY</code> di server.</li>
                   <li>Untuk persetujuan pesanan, isi <code>SUPABASE_SERVICE_ROLE_KEY</code> dan <code>PO_APPROVAL_KEY</code> di server.</li>
                   <li>Untuk pemicu otomatis, isi <code>SUPABASE_SERVICE_ROLE_KEY</code> dan <code>AUTOMATION_ADMIN_KEY</code> di server.</li>
@@ -460,7 +436,7 @@ export function FreshFlowWorkspace() {
           {loadError && (
             <div role="alert" className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-rose-200 bg-rose-50 p-4 text-rose-900">
               <div>
-                <p className="font-semibold">Data gagal dimuat.{supabaseConfigured && currentDate && ' Data terakhir masih ditampilkan.'}</p>
+                <p className="font-semibold">Data gagal dimuat.{storageReady && currentDate && ' Data terakhir masih ditampilkan.'}</p>
                 <p className="text-sm">{loadError}</p>
               </div>
               <button type="button" onClick={() => void loadWorkspaceData()}
@@ -469,7 +445,7 @@ export function FreshFlowWorkspace() {
               </button>
             </div>
           )}
-          {supabaseConfigured && currentDate && unavailable.length > 0 && (
+          {storageReady && currentDate && unavailable.length > 0 && (
             <p role="status" className="rounded-xl bg-amber-50 px-4 py-3 text-sm text-amber-900">
               Sebagian data belum tersedia ({unavailable.join(', ')}).{' '}
               <button type="button" onClick={() => void loadWorkspaceData()} className="font-semibold underline">Coba lagi</button>
@@ -477,9 +453,9 @@ export function FreshFlowWorkspace() {
           )}
           {activeTab === 'chat' && <LiveChatTab onOpenCountChange={setOpenChatCount} />}
           {activeTab === 'automation' && <AutomationTab onWarehouse={() => handleNavigate({ tab: 'audit' })} />}
-          {(supabaseConfigured || localTab) && activeTab !== 'chat' && activeTab !== 'automation' && (
+          {storageReady && activeTab !== 'chat' && activeTab !== 'automation' && (
             <div hidden={!currentDate}>
-              {localStock && <p className="mb-4 rounded-xl bg-amber-50 px-4 py-3 text-sm text-amber-900">Mode uji lokal · Stok dan riwayat hilang saat server dimulai ulang.</p>}
+              {localStock && <p className="mb-4 rounded-xl bg-amber-50 px-4 py-3 text-sm text-amber-900 print:hidden">Mode uji lokal · Data hilang saat server dimulai ulang.</p>}
               {activeTab === 'overview' && (
                 <OverviewDashboard
                   auditItems={auditItems}
@@ -494,6 +470,9 @@ export function FreshFlowWorkspace() {
                 />
               )}
 
+              {activeTab === 'report' && (
+                <WarehouseReportTab onWarehouse={() => handleNavigate({ tab: 'audit' })} />
+              )}
               {activeTab === 'audit' && (
                 <WarehouseAuditTab
                   ingredients={ingredients}
@@ -502,7 +481,8 @@ export function FreshFlowWorkspace() {
                   onRefresh={loadWorkspaceData}
                   initialFilter={target.auditFilter}
                   initialForm={target.auditForm}
-                  onOpenReturns={localStock ? undefined : batchId =>
+                  onReport={() => handleNavigate({ tab: 'report' })}
+                  onOpenReturns={returnMigrationMissing ? undefined : batchId =>
                     handleNavigate({ tab: 'returns', returnsSubTab: 'create', batchId })
                   }
                 />
@@ -511,7 +491,7 @@ export function FreshFlowWorkspace() {
               {activeTab === 'recipes' && (
                 <RecipesTab
                   createOnOpen={target.createRecipe}
-                  storageReady={supabaseConfigured || localStock}
+                  storageReady={storageReady}
                   ingredients={ingredients}
                   menus={menus}
                   onRefresh={loadWorkspaceData}
@@ -533,7 +513,7 @@ export function FreshFlowWorkspace() {
               {activeTab === 'bom' && (
                 <BomCalculatorTab
                   key={target.forecastPlan?.date ?? 'manual'}
-                  storageReady={supabaseConfigured || localStock}
+                  storageReady={storageReady}
                   menus={menus}
                   referenceDate={target.forecastPlan?.date ?? referenceDate}
                   forecastPortions={target.forecastPlan?.portions}
@@ -552,7 +532,6 @@ export function FreshFlowWorkspace() {
 
               {activeTab === 'returns' && (
                 <SupplierReturnsTab
-                  supabaseConfigured={supabaseConfigured}
                   migrationMissing={returnMigrationMissing}
                   suppliers={suppliers}
                   returns={returns}
@@ -569,7 +548,7 @@ export function FreshFlowWorkspace() {
               {activeTab === 'books' && <BooksTab />}
               {activeTab === 'safety' && (
                 <SafetyGuardsTab
-                  storageReady={supabaseConfigured || localStock}
+                  storageReady={storageReady}
                   purchasePlan={target.purchasePlan}
                   ingredients={ingredients}
                   menus={menus}

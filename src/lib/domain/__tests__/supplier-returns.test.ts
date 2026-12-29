@@ -4,6 +4,7 @@ import {
   enrichSupplierReturns,
   extractReturnCandidateBatches,
   generateReturnNumber,
+  previewReturnDeductions,
   summarizeSupplierReturns,
 } from '../supplier-returns';
 import type {
@@ -23,6 +24,21 @@ describe('generateReturnNumber', () => {
         'RTR-20261216-009',
       ]),
     ).toBe('RTR-20261217-005');
+  });
+});
+
+describe('previewReturnDeductions', () => {
+  it('menjumlahkan pecahan dalam satu batch dan menandai saldo kurang atau batch hilang', () => {
+    const batch = {
+      id: 'b', ingredient_id: 'i', quantity: 0.3, storage_location: 'Kulkas',
+      status: 'expired' as const, expires_at: '2026-12-20', daysUntilExpiry: -1,
+    };
+    const batches = new Map([[batch.id, batch]]);
+    const row = { item_name: 'Susu', unit: 'L', inventory_batch_id: 'b', quantity: '0.1' };
+    expect(previewReturnDeductions([row, { ...row, quantity: 0.2 }], batches))
+      .toEqual([expect.objectContaining({ before: 0.3, after: 0, valid: true })]);
+    expect(previewReturnDeductions([{ ...row, quantity: 0.301 }], batches)[0].valid).toBe(false);
+    expect(previewReturnDeductions([{ ...row, inventory_batch_id: null }], batches)[0].valid).toBe(false);
   });
 });
 

@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { normalizeSupplierForReturns } from '@/lib/domain/supplier';
 import type { Supplier } from '@/lib/domain/types';
+import { localQuery, localStockEnabled } from '@/lib/stock/local';
 import {
   apiError,
   apiOk,
@@ -24,6 +25,10 @@ const createSupplierSchema = z.object({
 });
 
 export async function GET() {
+  if (localStockEnabled()) {
+    const rows = await localQuery<Supplier>('select to_jsonb(s) as data from suppliers s order by name');
+    return apiOk(rows.map(normalizeSupplierForReturns));
+  }
   const supabase = getSupabaseClient();
   if (!supabase) return apiSupabaseNotConfigured();
 
@@ -45,7 +50,7 @@ export async function GET() {
 
 export async function POST(request: Request) {
   const supabase = getSupabaseClient();
-  if (!supabase) return apiSupabaseNotConfigured();
+  if (!supabase && !localStockEnabled()) return apiSupabaseNotConfigured();
 
   let body: unknown;
   try {
@@ -63,6 +68,14 @@ export async function POST(request: Request) {
   }
 
   const normalizedPhone = parsed.data.phone || null;
+  if (!supabase) {
+    const { name, contact_name, email, address, notes } = parsed.data;
+    const [created] = await localQuery<Supplier>(`
+      insert into suppliers(name,contact_name,phone,contact_phone,email,address,notes)
+      values ($1,$2,$3,$3,$4,$5,$6) on conflict (name) do nothing returning to_jsonb(suppliers) as data`,
+      [name, contact_name || null, normalizedPhone, email || null, address || null, notes || null]);
+    return created ? apiOk(normalizeSupplierForReturns(created), 201) : apiError('Nama supplier sudah terdaftar', 409);
+  }
 
   const { data, error } = await supabase
     .from('suppliers')

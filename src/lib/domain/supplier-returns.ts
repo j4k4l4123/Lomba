@@ -1,4 +1,5 @@
 import type {
+  ClassifiedBatch,
   InventoryAuditItem,
   ReturnCandidateBatch,
   ReturnItemCategory,
@@ -56,6 +57,31 @@ export function getNextReturnStatuses(
   current: SupplierReturnStatus,
 ): SupplierReturnStatus[] {
   return NEXT_STATUS_MAP[current] ?? [];
+}
+
+type Deduction = {
+  inventory_batch_id?: string | null;
+  item_name: string;
+  quantity: number | string;
+  unit: string;
+};
+
+export function previewReturnDeductions(lines: readonly Deduction[], batches: ReadonlyMap<string, ClassifiedBatch>) {
+  const totals = new Map<string, { line: Deduction; amount: number }>();
+  for (const line of lines) {
+    const id = line.inventory_batch_id ?? '';
+    const quantity = Math.round(Number(line.quantity) * 1000);
+    totals.set(id, { line, amount: (totals.get(id)?.amount ?? 0) + quantity });
+  }
+  return Array.from(totals, ([id, { line, amount }]) => {
+    const batch = batches.get(id);
+    const before = batch?.quantity ?? 0;
+    const after = (Math.round(before * 1000) - amount) / 1000;
+    return {
+      id, name: line.item_name, unit: line.unit, location: batch?.storage_location,
+      before, after, valid: !!batch && amount > 0 && after >= 0,
+    };
+  });
 }
 
 export function round2(value: number): number {

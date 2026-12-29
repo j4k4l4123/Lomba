@@ -1,6 +1,7 @@
 'use client';
 
 import {
+  ChartColumn,
   ChevronDown,
   History,
   Minus,
@@ -17,8 +18,10 @@ import type {
   IngredientAuditStatus,
   InventoryAuditItem,
   InventoryAuditSummary,
+  InventoryBatch,
 } from '@/lib/domain/types';
 
+import { stockMoney } from '@/lib/domain/stock';
 import { matchesAuditFilter, type AuditStatusFilter } from '@/lib/domain/audit-filters';
 import { StockMovementDialog, type StockSelection } from './StockMovementDialog';
 import { StockHistoryPanel } from './StockHistoryPanel';
@@ -41,6 +44,7 @@ interface WarehouseAuditTabProps {
   onRefresh: () => Promise<void>;
   initialFilter?: AuditStatusFilter;
   onOpenReturns?: (batchId: string) => void;
+  onReport: () => void;
 }
 
 type ActiveFormDrawer = 'none' | 'ingredient' | 'batch';
@@ -82,6 +86,58 @@ const BATCH_BADGE: Record<BatchStatus, { label: string; className: string }> = {
   },
 };
 
+function BatchCost({ batch, unit, onRefresh }: {
+  batch: InventoryBatch; unit: string; onRefresh: () => Promise<void>;
+}) {
+  const [editing, setEditing] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState('');
+
+  async function save(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const unit_cost = Number(new FormData(event.currentTarget).get('price'));
+    setSaving(true);
+    setError('');
+    try {
+      const res = await fetch('/api/inventory/' + batch.id, {
+        method: 'PATCH', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ unit_cost, previous_cost: batch.unit_cost ?? null }),
+      });
+      const result = await res.json();
+      if (!res.ok || !result.success) throw new Error(result.error || 'Gagal menyimpan harga.');
+      await onRefresh();
+      setEditing(false);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Gagal menyimpan harga.');
+    } finally {
+      setSaving(false);
+    }
+  }
+  if (editing) return (
+    <form className="my-2 space-y-1.5 text-xs" onSubmit={save}>
+      <label className="block">Harga beli per {unit} (Rp)
+        <input type="number" name="price" min="0" max="999999999999.99" step="0.01" required
+          defaultValue={batch.unit_cost ?? ''} className="mt-1 block w-full rounded-lg border border-slate-300 bg-white px-3" />
+      </label>
+      <p>Harga berlaku untuk stok tersisa dan mutasi berikutnya.</p>
+      {error && <p role="alert" className="text-rose-700">{error}</p>}
+      <div className="flex flex-wrap gap-2">
+        <button className="primary-button" disabled={saving}>{saving ? 'Menyimpan…' : 'Simpan harga'}</button>
+        <button className="toolbar-button" type="button" disabled={saving} onClick={() => setEditing(false)}>Batal</button>
+      </div>
+    </form>
+  );
+  return (
+    <div className="flex flex-wrap items-center gap-x-2 text-xs">
+      {batch.unit_cost != null && <span>{stockMoney.format(batch.unit_cost)}/{unit} · <strong>{stockMoney.format(batch.unit_cost * batch.quantity)}</strong></span>}
+      <button type="button" className="font-semibold text-emerald-700 underline underline-offset-2"
+        onClick={() => { setEditing(true); setError(''); }}>
+        {batch.unit_cost == null ? 'Isi harga beli' : 'Ubah harga'}
+      </button>
+    </div>
+  );
+}
+
 export function WarehouseAuditTab({
   ingredients,
   auditItems,
@@ -90,6 +146,7 @@ export function WarehouseAuditTab({
   onRefresh,
   initialFilter = 'all',
   onOpenReturns,
+  onReport,
 }: WarehouseAuditTabProps) {
   const [statusFilter, setStatusFilter] =
     useState<AuditStatusFilter>(initialFilter);
@@ -106,6 +163,7 @@ export function WarehouseAuditTab({
 
   const [batchIngredientId, setBatchIngredientId] = useState('');
   const [batchQty, setBatchQty] = useState('');
+  const [batchCost, setBatchCost] = useState('');
   const [batchExpiry, setBatchExpiry] = useState('');
   const [batchLocation, setBatchLocation] = useState('Kulkas Utama');
   const [batchNotes, setBatchNotes] = useState('');
@@ -129,6 +187,7 @@ export function WarehouseAuditTab({
     batchIngredientId && ingredients.some((i) => i.id === batchIngredientId)
       ? batchIngredientId
       : (ingredients[0]?.id ?? '');
+  const batchUnit = ingredients.find(i => i.id === activeIngredientId)?.unit ?? 'satuan';
 
   const filteredItems = useMemo(() => {
     const query = searchQuery.trim().toLowerCase();
@@ -174,7 +233,10 @@ export function WarehouseAuditTab({
         return;
       }
 
-      if (json.data?.id) setBatchIngredientId(json.data.id);
+      if (json.data?.id) {
+        setBatchIngredientId(json.data.id);
+        setBatchCost('');
+      }
       setSearchQuery('');
       setStatusFilter('all');
       setIngName('');
@@ -215,6 +277,7 @@ export function WarehouseAuditTab({
         body: JSON.stringify({
           ingredient_id: activeIngredientId,
           quantity: Number(batchQty),
+          unit_cost: batchCost === '' ? null : Number(batchCost),
           expires_at: batchExpiry,
           storage_location: batchLocation,
           notes: batchNotes || null,
@@ -232,6 +295,7 @@ export function WarehouseAuditTab({
       setSearchQuery('');
       setStatusFilter('all');
       setBatchQty('');
+      setBatchCost('');
       setBatchExpiry('');
       setBatchNotes('');
       setOpenDrawer('none');
@@ -283,7 +347,7 @@ export function WarehouseAuditTab({
   }
 
   async function handleDeleteBatch(id: string) {
-    if (!window.confirm('Hapus batch stok ini dari catatan gudang?')) {
+    if (!window.confirm('Hapus batch ini dari catatan? Penghapusan tidak masuk laporan bahan terbuang. Gunakan “Buang” untuk mencatat limbah.')) {
       return;
     }
     setFeedback(null);
@@ -326,6 +390,9 @@ export function WarehouseAuditTab({
               className="h-11 w-full rounded-xl border border-slate-300 bg-white pr-3 pl-10 text-sm" />
           </div>
         )}
+        <button type="button" className="toolbar-button" onClick={onReport}>
+          <ChartColumn size={17} aria-hidden="true" /> Laporan gudang
+        </button>
         <button type="button" className="toolbar-button aria-expanded:bg-emerald-50 aria-expanded:text-emerald-700"
           aria-expanded={showHistory} onClick={() => setShowHistory(!showHistory)}>
           <History size={17} aria-hidden="true" /> Riwayat stok
@@ -526,7 +593,7 @@ export function WarehouseAuditTab({
               <select
                 id="batch-ingredient"
                 value={activeIngredientId}
-                onChange={(e) => setBatchIngredientId(e.target.value)}
+                onChange={(e) => { setBatchIngredientId(e.target.value); setBatchCost(''); }}
                 disabled={ingredients.length === 0}
                 className="h-10 w-full rounded-xl border border-slate-300 bg-white px-3 text-sm focus:border-emerald-500 focus:outline-none disabled:bg-slate-100"
               >
@@ -593,7 +660,17 @@ export function WarehouseAuditTab({
               />
             </div>
 
-            <div className="sm:col-span-2">
+            <label className="block text-xs font-semibold text-slate-700">
+              Harga beli per {batchUnit} (Rp)
+              <input id="batch-cost" type="number" inputMode="decimal" min="0" max="999999999999.99" step="0.01"
+                value={batchCost} onChange={e => setBatchCost(e.target.value)} placeholder="Belum ada harga"
+                className="mt-1 block w-full rounded-xl border border-slate-300 px-3 text-sm font-normal tabular-nums" />
+              <span className="mt-1 block font-normal text-slate-600">
+                {batchCost !== '' && batchQty !== '' ? 'Nilai batch · ' + stockMoney.format(Number(batchCost) * Number(batchQty))
+                  : 'Kosongkan bila harga belum diketahui.'}
+              </span>
+            </label>
+            <div>
               <label
                 htmlFor="batch-notes"
                 className="mb-1 block text-xs font-semibold text-slate-700"
@@ -742,6 +819,7 @@ export function WarehouseAuditTab({
                           <button type="button" className="toolbar-button max-sm:px-2"
                             aria-label={`Tambah stok ${ingredient.name}`}
                             onClick={() => {
+                              if (activeIngredientId !== ingredient.id) setBatchCost('');
                               setBatchIngredientId(ingredient.id);
                               setOpenDrawer('batch');
                               window.scrollTo(0, 0);
@@ -781,11 +859,17 @@ export function WarehouseAuditTab({
                                   <p>{batch.storage_location} · #{batch.id.slice(0,6)}</p>
                                   <p className="text-xs text-slate-500">Kedaluwarsa {dateFormat.format(new Date(batch.expires_at))}</p>
                                   {batch.notes && <p className="text-xs text-slate-600">{batch.notes}</p>}
+                                  <BatchCost batch={batch} unit={ingredient.unit} onRefresh={onRefresh} />
                                 </div>
                                 <span className={`rounded-md px-2 py-1 text-xs font-medium ${status.className}`}>
                                   {status.label}
                                 </span>
                                 <div className="ml-auto flex flex-wrap gap-1">
+                                  <button type="button" className="toolbar-button text-amber-800"
+                                    aria-label={`Buang ${ingredient.name} di ${batch.storage_location}`}
+                                    onClick={() => { setFeedback(null); setMovement({ item, batchId: batch.id, kind: 'waste' }); }}>
+                                    Buang
+                                  </button>
                                   <button type="button" className="toolbar-button"
                                     aria-label={`Koreksi stok ${ingredient.name} di ${batch.storage_location}`}
                                     onClick={() => { setFeedback(null); setMovement({ item, batchId: batch.id }); }}>

@@ -4,10 +4,10 @@ import { apiError, apiOk, apiSupabaseNotConfigured, getSupabaseClient } from '@/
 
 function stockError(error: unknown) {
   const code = (error as { code?: string })?.code;
-  if (code === 'P0001') return apiError('Stok berubah. Muat ulang data sebelum mencoba lagi.', 409);
+  if (code === 'P0001') return apiError('Saldo atau harga batch berubah. Muat ulang data sebelum mencoba lagi.', 409);
   if (code === '22023') return apiError('Periksa jumlah dan tanggal kedaluwarsa batch.', 400);
   if (['PGRST202', 'PGRST205', '42P01', '42883'].includes(code ?? '')) {
-    return apiError('Jalankan migrasi 006_mutasi_stok.sql untuk mengaktifkan mutasi stok.', 503);
+    return apiError('Jalankan migrasi hingga 012_laporan_gudang.sql untuk mengaktifkan mutasi stok.', 503);
   }
   return apiError('Gagal memproses mutasi stok. Periksa koneksi database.', 500);
 }
@@ -30,7 +30,7 @@ export async function GET() {
 
 export async function POST(request: Request) {
   const result = movementSchema.safeParse(await request.json().catch(() => null));
-  if (!result.success) return apiError('Periksa bahan, jumlah, batch, dan alasan koreksi.', 400);
+  if (!result.success) return apiError('Periksa bahan, jumlah, batch, dan alasan koreksi atau pembuangan.', 400);
   const { ingredient_id, kind, changes, notes } = result.data;
   try {
     if (localStockEnabled()) {

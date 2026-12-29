@@ -2,12 +2,12 @@
 
 import { RefreshCw } from 'lucide-react';
 import { useEffect, useState } from 'react';
-import type { StockHistory } from '@/lib/domain/stock';
+import { stockMoney, type StockHistory } from '@/lib/domain/stock';
 import type { InventoryAuditItem } from '@/lib/domain/types';
 import { round3 } from '@/lib/domain/inventory-audit';
 
 const labels = {
-  in: 'Masuk', out: 'Keluar', count: 'Koreksi', opening: 'Saldo awal',
+  in: 'Masuk', out: 'Digunakan', waste: 'Terbuang', count: 'Koreksi', opening: 'Saldo awal',
   delete: 'Batch dihapus', change: 'Perubahan saldo',
 };
 const when = new Intl.DateTimeFormat('id-ID', {
@@ -36,7 +36,7 @@ export function StockHistoryPanel({ auditItems }: { auditItems: InventoryAuditIt
     return () => controller.abort();
   }, [revision, auditItems]);
 
-  const list = rows?.filter(row => [row.ingredient_name, row.storage_location, row.batch_id, labels[row.kind], row.notes]
+  const list = rows?.filter(row => [row.ingredient_name, row.storage_location, row.batch_id, row.is_return ? 'Retur' : labels[row.kind], row.notes]
     .some(text => text?.toLowerCase().includes(filter.trim().toLowerCase())));
   return (
     <section className="panel overflow-hidden">
@@ -63,13 +63,14 @@ export function StockHistoryPanel({ auditItems }: { auditItems: InventoryAuditIt
           return (
             <li key={row.id} className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 px-5 py-3 text-sm">
               <div className="min-w-40 flex-1">
-                <strong>{row.ingredient_name}</strong> · {labels[row.kind]}
+                <strong>{row.ingredient_name}</strong> · {row.is_return ? 'Retur' : labels[row.kind]}
                 <p className="text-xs text-slate-500">{row.storage_location} · #{row.batch_id.slice(0,6)} · {when.format(new Date(row.created_at))}</p>
                 {row.notes && <p className="mt-1 text-xs text-slate-600">{row.notes}</p>}
               </div>
               <div className="text-right tabular-nums">
                 <strong className={diff < 0 ? 'text-amber-800' : 'text-emerald-700'}>{diff > 0 ? '+' : ''}{qty.format(diff)} {row.unit}</strong>
                 <p className="text-xs text-slate-500">{qty.format(row.before_qty)} → {qty.format(row.after_qty)} {row.unit}</p>
+                {row.unit_cost != null && <p className="text-xs">{stockMoney.format(Math.abs(diff) * row.unit_cost)}</p>}
               </div>
             </li>
           );

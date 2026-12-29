@@ -15,12 +15,13 @@ import {
   Wrench,
   X,
 } from 'lucide-react';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   buildSupplierReturnMessage,
   extractReturnCandidateBatches,
   formatRupiah,
   getNextReturnStatuses,
+  previewReturnDeductions,
   RETURN_CATEGORY_LABELS,
   RETURN_REASON_LABELS,
   RETURN_RESOLUTION_LABELS,
@@ -42,7 +43,6 @@ import type {
 export type ReturnsSubTab = 'list' | 'create' | 'suppliers';
 
 interface SupplierReturnsTabProps {
-  supabaseConfigured: boolean;
   migrationMissing: boolean;
   suppliers: Supplier[];
   returns: SupplierReturnWithDetails[];
@@ -154,8 +154,40 @@ function draftFromBatch(candidate: ReturnCandidateBatch) {
   });
 }
 
+type StockPreview = ReturnType<typeof previewReturnDeductions>;
+
+function expectedBalances(changes: StockPreview) {
+  return Object.fromEntries(changes.map(change => [change.id, change.before]));
+}
+
+const qty = new Intl.NumberFormat('id-ID', { maximumFractionDigits: 3 });
+function ReturnStockPreview({ changes, draft }: { changes: StockPreview; draft: boolean }) {
+  if (!changes.length) return null;
+  return (
+    <section className="space-y-2 rounded-xl border border-slate-200 bg-slate-50 p-4 text-sm">
+      <h4 className="font-semibold">Saldo batch saat retur diajukan</h4>
+      {draft && <p className="text-xs text-slate-600">Menyimpan draf tidak mengurangi atau memesan stok.</p>}
+      <ul className="divide-y divide-slate-200" aria-live="polite">
+        {changes.map(change => (
+          <li key={change.id} className="flex flex-wrap items-center justify-between gap-2 py-2">
+            <span>{change.name} {change.location && `· ${change.location} · #${change.id.slice(0, 6)}`}</span>
+            {change.valid ? (
+              <strong className="tabular-nums text-emerald-800">
+                {qty.format(change.before)} → {qty.format(change.after)} {change.unit}
+              </strong>
+            ) : (
+              <strong className="text-rose-700">{change.location
+                ? `Periksa jumlah. Stok tersedia ${qty.format(change.before)} ${change.unit}.`
+                : 'Batch sudah tidak tersedia.'}</strong>
+            )}
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
 export function SupplierReturnsTab({
-  supabaseConfigured,
   migrationMissing,
   suppliers,
   returns,
@@ -197,6 +229,13 @@ export function SupplierReturnsTab({
     !draftItems.some(item => item.inventory_batch_id === batch.batchId),
   );
   const [retSubmitting, setRetSubmitting] = useState(false);
+  const submission = useRef<string | null>(null);
+  const [updating, setUpdating] = useState(false);
+  const batchesById = useMemo(
+    () => new Map(auditItems.flatMap(item => item.batches.map(batch => [batch.id, batch] as const))),
+    [auditItems],
+  );
+  const changes = previewReturnDeductions(draftItems.filter(item => item.deduct_from_batch), batchesById);
 
   // Filter & Preview Modal
   const [filterStatus, setFilterStatus] = useState<
@@ -214,6 +253,11 @@ export function SupplierReturnsTab({
     type: 'error' | 'success';
     message: string;
   } | null>(null);
+  const feedbackRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (feedback?.type === 'error') feedbackRef.current?.scrollIntoView({ block: 'center' });
+  }, [feedback]);
 
   useEffect(() => {
     if (!previewReturn) return;
@@ -322,7 +366,7 @@ export function SupplierReturnsTab({
   async function handleDeleteSupplier(id: string) {
     if (
       !window.confirm(
-        'Hapus supplier ini? Pastikan supplier tidak dipakai di Retur maupun Katalog Fitur Pengaman.',
+        'Hapus pemasok ini? Pemasok yang masih dipakai di pengadaan atau retur tidak bisa dihapus.',
       )
     ) {
       return;
@@ -392,6 +436,7 @@ export function SupplierReturnsTab({
 
   async function handleCreateReturn(e: React.FormEvent) {
     e.preventDefault();
+    if (retSubmitting || changes.some(change => !change.valid)) return;
     if (!activeSupplierId) {
       setFeedback({
         type: 'error',
@@ -404,10 +449,13 @@ export function SupplierReturnsTab({
     setRetSubmitting(true);
 
     try {
+      submission.current ??= crypto.randomUUID();
       const res = await fetch('/api/returns', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
+          submission_id: submission.current,
+          expected_balances: expectedBalances(changes),
           supplier_id: activeSupplierId,
           return_date: effectiveReturnDate,
           status: retStatus,
@@ -438,12 +486,18 @@ export function SupplierReturnsTab({
         return;
       }
 
+      submission.current = null;
       setRetNotes('');
+      setFilterCategory('all');
+      setFilterStatus('all');
+      setSearchQuery('');
       setDraftItems([createEmptyDraftItem()]);
       setSubTab('list');
       setFeedback({
         type: 'success',
-        message: `Dokumen retur ${json.data?.return_number ?? ''} berhasil dibuat.`,
+        message: retStatus === 'draft'
+          ? `Draf ${json.data.return_number} disimpan. Stok belum berubah.`
+          : `Retur ${json.data.return_number} dicatat. Salin pesan untuk menghubungi pemasok.`,
       });
       await onRefresh();
     } catch {
@@ -457,28 +511,36 @@ export function SupplierReturnsTab({
   }
 
   async function handleUpdateStatus(
-    returnId: string,
+    ret: SupplierReturnWithDetails,
     nextStatus: SupplierReturnStatus,
+    pending: StockPreview,
   ) {
+    if (updating) return;
+    const deduct = nextStatus === 'diajukan' && pending.length > 0;
+    if (deduct && !window.confirm(`Ajukan ${ret.return_number} dan kurangi stok sesuai pratinjau?`)) return;
     setFeedback(null);
-    const res = await fetch(`/api/returns/${returnId}`, {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ status: nextStatus }),
-    });
-    const json = await res.json();
-    if (!res.ok || !json.success) {
-      setFeedback({
-        type: 'error',
-        message: json.error ?? 'Gagal memperbarui status retur.',
+    setUpdating(true);
+    try {
+      const res = await fetch(`/api/returns/${ret.id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          status: nextStatus, expected_status: ret.status,
+          expected_balances: nextStatus === 'diajukan' ? expectedBalances(pending) : undefined,
+        }),
       });
-      return;
+      const json = await res.json();
+      if (!res.ok || !json.success) throw new Error(json.error ?? 'Gagal memperbarui status retur.');
+      setFeedback({
+        type: 'success',
+        message: `Status ${ret.return_number} diperbarui menjadi “${RETURN_STATUS_LABELS[nextStatus]}”.`,
+      });
+      await onRefresh();
+    } catch (error) {
+      setFeedback({ type: 'error', message: error instanceof Error ? error.message : 'Gagal memperbarui status retur.' });
+    } finally {
+      setUpdating(false);
     }
-    setFeedback({
-      type: 'success',
-      message: `Status retur diperbarui menjadi "${RETURN_STATUS_LABELS[nextStatus]}".`,
-    });
-    await onRefresh();
   }
 
   async function handleDeleteReturn(returnId: string) {
@@ -519,16 +581,14 @@ export function SupplierReturnsTab({
 
   return (
     <div className="space-y-6">
-      {migrationMissing && supabaseConfigured && (
+      {migrationMissing && (
         <div className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900 print:hidden">
           <h2 className="font-semibold">
             Migrasi Database Fitur Retur Belum Dijalankan
           </h2>
           <p className="mt-1 text-xs text-amber-800">
-            Jalankan SQL dari{' '}
-            <code>supabase/migrations/004_retur_bahan_baku.sql</code> di{' '}
-            <strong>Supabase SQL Editor</strong>, lalu klik tombol{' '}
-            <strong>Refresh</strong> di kanan atas.
+            Jalankan migrasi hingga <code>011_retur_stok.sql</code> di Supabase SQL Editor,
+            lalu muat ulang data.
           </p>
         </div>
       )}
@@ -576,6 +636,7 @@ export function SupplierReturnsTab({
 
       {feedback && (
         <div
+          ref={feedbackRef}
           role={feedback.type === 'error' ? 'alert' : 'status'}
           aria-live="polite"
           className={`flex items-center justify-between rounded-2xl border px-4 py-3 text-sm print:hidden ${
@@ -753,7 +814,7 @@ export function SupplierReturnsTab({
 
             <button
               type="submit"
-              disabled={!supabaseConfigured || migrationMissing || supSubmitting}
+              disabled={migrationMissing || supSubmitting}
               className="inline-flex w-full items-center justify-center gap-2 rounded-lg bg-slate-900 px-4 py-2 text-sm font-medium text-white hover:bg-slate-800 disabled:opacity-50"
             >
               <Plus className="h-4 w-4" />
@@ -819,7 +880,7 @@ export function SupplierReturnsTab({
               </h2>
               <p className="text-xs text-slate-500">
                 {draftItems.some(item => item.inventory_batch_id)
-                  ? 'Periksa pemasok, jumlah, dan pilihan pengurangan stok sebelum mengirim.'
+                  ? 'Periksa pemasok, jumlah, dan pilihan pengurangan stok sebelum menyimpan.'
                   : 'Tambahkan bahan, barang, atau alat yang akan dikembalikan.'}
               </p>
             </div>
@@ -899,8 +960,8 @@ export function SupplierReturnsTab({
                 }
                 className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm focus:border-emerald-500 focus:outline-none"
               >
-                <option value="diajukan">Langsung Diajukan ke Supplier</option>
-                <option value="draft">Simpan sebagai Draft</option>
+                <option value="diajukan">Catat sebagai diajukan</option>
+                <option value="draft">Simpan sebagai draf</option>
               </select>
             </div>
           </div>
@@ -1090,6 +1151,7 @@ export function SupplierReturnsTab({
                         <input id={`ret-${item.localId}-unit`}
                           type="text"
                           required
+                          readOnly={!!item.inventory_batch_id}
                           value={item.unit}
                           onChange={(e) =>
                             updateDraftItem(item.localId, {
@@ -1133,7 +1195,7 @@ export function SupplierReturnsTab({
                         <input id={`ret-${item.localId}-unit_price`}
                           type="number"
                           min="0"
-                          step="100"
+                          step="0.01"
                           value={item.unit_price}
                           onChange={(e) =>
                             updateDraftItem(item.localId, {
@@ -1146,7 +1208,7 @@ export function SupplierReturnsTab({
 
                       {/* Tautkan Batch Gudang jika ada */}
                       {item.item_category === 'bahan' &&
-                        matchingBatches.length > 0 && (
+                        (matchingBatches.length > 0 || item.inventory_batch_id) && (
                           <div className="sm:col-span-12 rounded-md border border-slate-200 bg-white p-2.5 space-y-2">
                             <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 sm:items-center">
                               <div>
@@ -1162,6 +1224,7 @@ export function SupplierReturnsTab({
                                     );
                                     updateDraftItem(item.localId, {
                                       inventory_batch_id: bId,
+                                      unit: ingredients.find(ing => ing.id === item.ingredient_id)?.unit ?? item.unit,
                                       deduct_from_batch: Boolean(bId),
                                       quantity:
                                         selectedBatch && !item.quantity
@@ -1174,6 +1237,8 @@ export function SupplierReturnsTab({
                                   <option value="">
                                     -- Tidak terikat batch tertentu --
                                   </option>
+                                  {item.inventory_batch_id && !matchingBatches.some(b => b.id === item.inventory_batch_id) &&
+                                    <option disabled value={item.inventory_batch_id}>Batch sudah tidak tersedia</option>}
                                   {matchingBatches.map((b) => (
                                     <option key={b.id} value={b.id}>
                                       {b.quantity} {item.unit} • Exp{' '}
@@ -1195,7 +1260,7 @@ export function SupplierReturnsTab({
                                     }
                                     className="rounded border-slate-300 text-emerald-600 focus:ring-emerald-500"
                                   />
-                                  Kurangi stok batch gudang otomatis
+                                  Kurangi stok saat retur diajukan
                                 </label>
                               )}
                             </div>
@@ -1239,10 +1304,12 @@ export function SupplierReturnsTab({
             />
           </div>
 
+          <ReturnStockPreview changes={changes} draft={retStatus === 'draft'} />
+          <p className="text-xs text-slate-600">Pesan ke pemasok perlu dikirim sendiri setelah menyimpan retur.</p>
           <button
             type="submit"
             disabled={
-              !supabaseConfigured ||
+              changes.some(change => !change.valid) ||
               migrationMissing ||
               retSubmitting ||
               suppliers.length === 0
@@ -1250,7 +1317,8 @@ export function SupplierReturnsTab({
             className="inline-flex w-full items-center justify-center gap-2 rounded-lg bg-emerald-600 px-4 py-2.5 text-sm font-medium text-white hover:bg-emerald-700 disabled:opacity-50"
           >
             <RotateCcw className="h-4 w-4" aria-hidden="true" />
-            {retSubmitting ? 'Memproses Retur...' : 'Simpan Pengajuan Retur'}
+            {retSubmitting ? 'Menyimpan…' : retStatus === 'draft' ? 'Simpan draf retur'
+              : changes.length ? 'Catat retur dan kurangi stok' : 'Catat pengajuan retur'}
           </button>
         </form>
       )}
@@ -1338,6 +1406,10 @@ export function SupplierReturnsTab({
               const badge = STATUS_BADGE[ret.status];
               const nextStatuses = getNextReturnStatuses(ret.status);
               const waPhone = normalizeWhatsAppPhone(ret.supplier?.phone);
+              const deducted = ret.items.some(item => item.deducted_from_batch);
+              const pending = ret.status === 'draft' ? previewReturnDeductions(
+                ret.items.filter(item => item.deduct_on_submit && !item.deducted_from_batch), batchesById,
+              ) : [];
 
               return (
                 <div key={ret.id} className="p-5 space-y-3">
@@ -1424,14 +1496,16 @@ export function SupplierReturnsTab({
                         </a>
                       )}
 
-                      <button
+                      {ret.status === 'draft' && !deducted && <button
                         type="button"
                         onClick={() => handleDeleteReturn(ret.id)}
-                        title="Hapus dokumen retur"
+                        disabled={updating}
+                        aria-label={`Hapus draf ${ret.return_number}`}
+                        title="Hapus draf retur"
                         className="rounded-lg p-1.5 text-slate-400 hover:bg-rose-50 hover:text-rose-600"
                       >
                         <Trash2 className="h-4 w-4" />
-                      </button>
+                      </button>}
                     </div>
                   </div>
 
@@ -1471,7 +1545,7 @@ export function SupplierReturnsTab({
                               )}
                             </td>
                             <td data-label="Jumlah" className="px-3 py-2 text-slate-700">
-                              {item.quantity} {item.unit}
+                              {qty.format(item.quantity)} {item.unit}
                             </td>
                             <td data-label="Alasan" className="px-3 py-2 text-slate-600">
                               {RETURN_REASON_LABELS[item.reason]}
@@ -1491,6 +1565,13 @@ export function SupplierReturnsTab({
                   </div>
 
                   {/* Status Workflow Action Bar */}
+                  <ReturnStockPreview changes={pending} draft={false} />
+                  {deducted && (ret.status === 'ditolak' || ret.status === 'draft') && (
+                    <p className="rounded-lg bg-amber-50 p-3 text-xs text-amber-900">
+                      Stok sudah dikurangi. Perubahan status tidak mengembalikan atau memotong stok lagi.
+                      Bila barang kembali, periksa fisiknya dan catat di Stok gudang.
+                    </p>
+                  )}
                   {nextStatuses.length > 0 && (
                     <div className="flex flex-wrap items-center gap-2 pt-1">
                       <span className="text-xs font-medium text-slate-500">
@@ -1500,8 +1581,9 @@ export function SupplierReturnsTab({
                         <button
                           key={nextSt}
                           type="button"
-                          onClick={() => handleUpdateStatus(ret.id, nextSt)}
-                          className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-xs font-medium ring-1 ring-inset transition ${
+                          onClick={() => handleUpdateStatus(ret, nextSt, pending)}
+                          disabled={updating || (nextSt === 'diajukan' && pending.some(change => !change.valid))}
+                          className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-xs font-medium ring-1 ring-inset transition disabled:opacity-50 ${
                             nextSt === 'ditolak'
                               ? 'bg-rose-50 text-rose-700 ring-rose-200 hover:bg-rose-100'
                               : nextSt === 'selesai'
@@ -1510,7 +1592,7 @@ export function SupplierReturnsTab({
                           }`}
                         >
                           <ArrowRight className="h-3 w-3" />
-                          {RETURN_STATUS_LABELS[nextSt]}
+                          {nextSt === 'diajukan' && pending.length ? 'Ajukan dan kurangi stok' : RETURN_STATUS_LABELS[nextSt]}
                         </button>
                       ))}
                     </div>

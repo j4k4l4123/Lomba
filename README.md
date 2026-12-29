@@ -31,11 +31,33 @@ Implementasi terpadu **FreshFlow AI** menggunakan **Next.js (App Router + TypeSc
 1. Buka **Stok gudang**, tambahkan bahan, lalu pilih **Catat stok masuk**. Pisahkan batch menurut lokasi dan tanggal kedaluwarsa.
 2. Pilih **Stok keluar** pada bahan. Pilihan otomatis mengambil batch dengan tanggal kedaluwarsa terdekat terlebih dahulu (FEFO). Untuk mengambil dari lokasi tertentu, pilih batch secara manual. Periksa perubahan saldo sebelum menyimpan.
 3. Untuk stok opname, buka **Rincian batch** → **Koreksi**. Masukkan jumlah fisik akhir dan alasan koreksi. Batch dengan saldo akhir nol keluar dari daftar aktif dan tetap tercatat di riwayat.
-4. Buka **Riwayat stok** untuk mencari di antara 100 perubahan terakhir per batch, termasuk saldo awal saat migrasi, penerimaan, pengeluaran, koreksi, perubahan eksternal dan penghapusan.
+4. Buka **Riwayat stok** untuk mencari di antara 100 perubahan batch terbaru, termasuk saldo awal saat migrasi, penerimaan, pemakaian, pembuangan, retur, koreksi, perubahan eksternal dan penghapusan.
 
 Saldo menggunakan maksimal tiga desimal. Stok keluar mengikuti tanggal hari ini di WIB, meskipun tanggal audit diubah. Jika saldo salah satu batch berubah sejak pratinjau, semua perubahan transaksi ditolak. Muat ulang stok dan periksa ulang jumlahnya.
 
 Tanpa variabel Supabase, `npm run dev` memakai PostgreSQL sementara (PGlite) untuk gudang. Data uji hilang saat server dimulai ulang. Mode ini tidak tersedia di produksi. Untuk menyimpan stok di Supabase, jalankan `006_mutasi_stok.sql` setelah migrasi lama. Migrasi mencatat saldo awal tanpa mengubah jumlah stok yang ada. Hak akses mengikuti kebijakan prototipe gudang dari migrasi 001.
+
+## Laporan gudang
+
+1. Di **Stok gudang → Catat stok masuk**, masukkan harga beli per satuan bahan. Misalnya, untuk 10 kg seharga Rp125.000, masukkan jumlah 10 dan harga 12500. Gunakan satu batch untuk tiap harga dan lokasi. Harga yang belum diketahui bisa dikosongkan. Harga 0 berarti gratis.
+2. Untuk batch lama, buka **Rincian batch → Isi harga beli** atau **Ubah harga**. Perubahan harga berlaku pada saldo tersisa dan mutasi berikutnya. Riwayat tetap memakai harga saat transaksi dicatat.
+3. Pilih **Stok keluar → Digunakan** untuk mencatat pemakaian aktual. Opsi otomatis mengambil batch layak pakai yang paling dekat kedaluwarsa terlebih dahulu. Untuk bahan yang benar-benar dibuang, pilih **Stok keluar → Terbuang** atau **Buang** pada rincian batch. Pilih satu batch, isi jumlah dan alasan. Batch kedaluwarsa tetap ada di gudang hingga dikeluarkan.
+4. Buka **Dapur → Laporan gudang**. Filter lokasi berlaku pada saldo dan mutasi. Nilai stok saat ini adalah jumlah sisa tiap batch dikalikan harga beli masing-masing, dengan rincian per lokasi, bahan, dan kelayakan. Tanggal audit dan periode laporan tidak mengubah saldo saat ini.
+5. Bagian **Pemakaian dan bahan terbuang** memuat seluruh mutasi dalam rentang tanggal WIB, awalnya dari tanggal 1 bulan berjalan sampai hari ini. Persentase terbuang per bahan = jumlah terbuang ÷ (jumlah digunakan + terbuang) × 100%. Jumlah dipisahkan per satuan. Retur, koreksi, penghapusan, dan rencana belanja tidak masuk hitungan.
+
+Batch atau mutasi tanpa harga tetap dihitung dalam jumlah bahan. Laporan menandai nilai rupiah yang belum lengkap. Jika saldo atau harga berubah setelah pratinjau, muat ulang stok sebelum menyimpan. Laporan ini tidak membuat jurnal pembukuan.
+
+Untuk Supabase, jalankan `012_laporan_gudang.sql` setelah 011. Stok keluar lama masuk kategori digunakan, kecuali retur yang dapat dicocokkan dengan dokumen retur. Harga lama tidak diisi otomatis. Mode lokal memakai migrasi yang sama dan datanya hilang saat server dimulai ulang.
+
+## Retur dan saldo gudang
+
+1. Buka **Retur & pemasok → Pemasok** untuk menambah kontak. Daftar ini dipakai bersama dengan **Pengadaan**. Di mode lokal, beranda juga menampilkan ringkasan stok, pengadaan, retur, dan pesan masuk.
+2. Pilih **Retur** dari rincian batch yang sudah atau hampir kedaluwarsa di **Stok gudang**, atau buka **Retur & pemasok → Ajukan retur**. Periksa pemasok, tanggal, jumlah dan satuan. Untuk barang atau alat, isi rincian tanpa menautkan batch.
+3. Centang **Kurangi stok saat retur diajukan** untuk bahan yang dikeluarkan dari gudang. Pratinjau menjumlahkan semua baris yang dipotong dari batch yang sama. **Simpan sebagai draf** tidak mengubah atau mencadangkan stok.
+4. Ajukan dari daftar draf atau langsung dari formulir. Aplikasi memeriksa kembali saldo dan menyimpan seluruh perubahan dalam satu transaksi. Bila saldo berubah, muat ulang data dan tinjau lagi. Cari nomor retur di **Stok gudang → Riwayat stok** untuk melihat saldo sebelum dan sesudah pengajuan.
+5. Hubungi pemasok secara manual. Perubahan status setelah pengajuan tidak mengubah stok lagi, termasuk ketika retur ditolak atau dikembalikan ke draf. Jika barang kembali, periksa kondisinya lalu catat stok masuk sesuai jumlah fisik. Hanya draf yang belum mengurangi stok yang dapat dihapus. Retur tidak membuat jurnal pembukuan.
+
+Untuk Supabase, jalankan `011_retur_stok.sql` setelah 010 dan isi `SUPABASE_SERVICE_ROLE_KEY` khusus server. Migrasi mempertahankan pemotongan yang sudah terjadi pada draf lama. Penulisan dokumen retur melalui API menggunakan fungsi database khusus server. Dasbor dan API retur masih mengikuti model akses prototipe, jadi batasi akses ke tim internal. Di mode lokal, data retur dan pemasok ikut hilang saat server dimulai ulang.
 
 ## Pemicu otomatis
 
@@ -131,6 +153,8 @@ Tanpa konfigurasi Supabase, server pengembangan menyediakan mode uji chat di mem
    - `supabase/migrations/008_pesanan_pembelian.sql`
    - `supabase/migrations/009_pembukuan.sql`
    - `supabase/migrations/010_pengaman_pembelian.sql`
+   - `supabase/migrations/011_retur_stok.sql`
+   - `supabase/migrations/012_laporan_gudang.sql`
 3. Salin `.env.example` menjadi `.env.local`:
    ```bash
    cp .env.example .env.local
@@ -153,5 +177,6 @@ Buka `http://localhost:3000`.
    - Untuk chat, `SUPABASE_SERVICE_ROLE_KEY` dan `CHAT_ADMIN_KEY` (khusus server)
    - Untuk pemicu otomatis, `SUPABASE_SERVICE_ROLE_KEY` dan `AUTOMATION_ADMIN_KEY` (khusus server)
    - Untuk PO, `SUPABASE_SERVICE_ROLE_KEY` dan `PO_APPROVAL_KEY` (khusus server)
+   - Untuk menyimpan retur, `SUPABASE_SERVICE_ROLE_KEY` (khusus server)
    - Untuk pembukuan, `SUPABASE_SERVICE_ROLE_KEY` dan `BOOKKEEPING_KEY` (khusus server)
 3. Deploy!
