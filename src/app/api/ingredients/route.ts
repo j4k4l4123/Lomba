@@ -1,4 +1,6 @@
 import { z } from 'zod';
+import { localIngredients, localQuery, localStockEnabled } from '@/lib/stock/local';
+import { stockQuantity } from '@/lib/domain/stock';
 import {
   apiError,
   apiOk,
@@ -15,13 +17,11 @@ const createIngredientSchema = z.object({
     .min(1, 'Masa simpan minimal 1 hari')
     .max(3650)
     .default(3),
-  safety_stock: z.coerce
-    .number()
-    .min(0, 'Safety stock tidak boleh negatif')
-    .default(0),
+  safety_stock: z.preprocess(value => typeof value === 'string' ? Number(value) : value, stockQuantity).default(0),
 });
 
 export async function GET() {
+  if (localStockEnabled()) return apiOk(await localIngredients());
   const supabase = getSupabaseClient();
   if (!supabase) return apiSupabaseNotConfigured();
 
@@ -39,7 +39,7 @@ export async function GET() {
 
 export async function POST(request: Request) {
   const supabase = getSupabaseClient();
-  if (!supabase) return apiSupabaseNotConfigured();
+  if (!supabase && !localStockEnabled()) return apiSupabaseNotConfigured();
 
   let body: unknown;
   try {
@@ -53,6 +53,14 @@ export async function POST(request: Request) {
     return apiError(parsed.error.issues[0]?.message ?? 'Input tidak valid', 400);
   }
 
+  if (!supabase) {
+    const { name, unit, shelf_life_days, safety_stock } = parsed.data;
+    const [item] = await localQuery(
+      'insert into ingredients(name,unit,shelf_life_days,safety_stock) values ($1,$2,$3,$4) on conflict(name) do nothing returning to_jsonb(ingredients) as data',
+      [name, unit, shelf_life_days, safety_stock],
+    );
+    return item ? apiOk(item, 201) : apiError('Nama bahan baku sudah terdaftar', 409);
+  }
   const { data, error } = await supabase
     .from('ingredients')
     .insert(parsed.data)

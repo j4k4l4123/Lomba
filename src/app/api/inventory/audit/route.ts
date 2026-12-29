@@ -1,5 +1,6 @@
 import { auditInventory, getTodayIsoDate } from '@/lib/domain/inventory-audit';
 import type { Ingredient, InventoryBatch } from '@/lib/domain/types';
+import { localBatches, localIngredients, localStockEnabled } from '@/lib/stock/local';
 import {
   apiError,
   apiOk,
@@ -11,12 +12,16 @@ const isoDateRegex = /^\d{4}-\d{2}-\d{2}$/;
 
 export async function GET(request: Request) {
   const supabase = getSupabaseClient();
-  if (!supabase) return apiSupabaseNotConfigured();
 
   const { searchParams } = new URL(request.url);
   const dateParam = searchParams.get('date');
   const referenceDate =
     dateParam && isoDateRegex.test(dateParam) ? dateParam : getTodayIsoDate();
+
+  if (localStockEnabled()) {
+    return apiOk(auditInventory(await localIngredients(), await localBatches(), referenceDate));
+  }
+  if (!supabase) return apiSupabaseNotConfigured();
 
   const [ingredientsRes, batchesRes] = await Promise.all([
     supabase.from('ingredients').select('*').order('name', { ascending: true }),

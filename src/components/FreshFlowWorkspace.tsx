@@ -24,6 +24,7 @@ import { SafetyGuardsTab } from './SafetyGuardsTab';
 import { SupplierReturnsTab } from './SupplierReturnsTab';
 import { WarehouseAuditTab } from './WarehouseAuditTab';
 import { matchesAuditFilter } from '@/lib/domain/audit-filters';
+import { todayWib } from '@/lib/domain/stock';
 import {
   TAB_META,
   WorkspaceSidebar,
@@ -59,10 +60,6 @@ function isMissingTableError(message?: string | null): boolean {
   );
 }
 
-function getTodayIso(): string {
-  return new Date().toISOString().slice(0, 10);
-}
-
 export function FreshFlowWorkspace() {
   const [target, setTarget] = useState<OverviewNavigateTarget>({ tab: 'overview' });
   const activeTab = target.tab;
@@ -70,6 +67,7 @@ export function FreshFlowWorkspace() {
   const [mobileMenuOpen, setMobileMenuOpen] = useState<boolean>(false);
   const [referenceDate, setReferenceDate] = useState<string>('');
   const [supabaseConfigured, setSupabaseConfigured] = useState<boolean>(false);
+  const [localStock, setLocalStock] = useState(false);
   const [loading, setLoading] = useState<boolean>(true);
   const [loadError, setLoadError] = useState<string | null>(null);
 
@@ -107,12 +105,20 @@ export function FreshFlowWorkspace() {
     const isConfigured = Boolean(statusJson?.data?.configured);
 
     if (!isConfigured) {
+      const localStock = statusJson.data.localStock === true;
+      let localAudit: { items: InventoryAuditItem[]; summary: InventoryAuditSummary } | undefined;
+      if (localStock) {
+        const res = await fetch('/api/inventory/audit?date=' + encodeURIComponent(dateToAudit));
+        if (!res.ok) throw new Error('Gagal memuat gudang lokal.');
+        localAudit = (await res.json()).data;
+      }
       return {
         isConfigured: false,
+        localStock,
         unavailable: [],
-        ingredients: [] as Ingredient[],
-        auditItems: [] as InventoryAuditItem[],
-        summary: {
+        ingredients: localAudit?.items.map(item => item.ingredient) ?? [],
+        auditItems: localAudit?.items ?? [],
+        summary: localAudit?.summary ?? {
           referenceDate: dateToAudit,
           totalIngredients: 0,
           usableBatchesCount: 0,
@@ -224,6 +230,7 @@ export function FreshFlowWorkspace() {
 
     return {
       isConfigured: true,
+      localStock: false,
       unavailable,
       ingredients: ingJson.data as Ingredient[],
       auditItems: auditJson.data.items as InventoryAuditItem[],
@@ -243,7 +250,7 @@ export function FreshFlowWorkspace() {
   }, []);
 
   const loadWorkspaceData = useCallback(async () => {
-    const targetDate = referenceDate || getTodayIso();
+    const targetDate = referenceDate || todayWib();
     const reqId = requestIdRef.current + 1;
     requestIdRef.current = reqId;
     setLoading(true);
@@ -254,6 +261,7 @@ export function FreshFlowWorkspace() {
       lastFetchedDateRef.current = targetDate;
       if (!referenceDate) setReferenceDate(targetDate);
       setSupabaseConfigured(next.isConfigured);
+      setLocalStock(next.localStock);
       setUnavailable(next.unavailable);
       setIngredients(next.ingredients);
       setAuditItems(next.auditItems);
@@ -287,7 +295,7 @@ export function FreshFlowWorkspace() {
   }, [referenceDate]);
 
   useEffect(() => {
-    const targetDate = referenceDate || getTodayIso();
+    const targetDate = referenceDate || todayWib();
     if (lastFetchedDateRef.current === targetDate) return;
 
     const reqId = requestIdRef.current + 1;
@@ -302,6 +310,7 @@ export function FreshFlowWorkspace() {
           setReferenceDate(targetDate);
         }
         setSupabaseConfigured(next.isConfigured);
+        setLocalStock(next.localStock);
         setUnavailable(next.unavailable);
         setIngredients(next.ingredients);
         setAuditItems(next.auditItems);
@@ -363,7 +372,7 @@ export function FreshFlowWorkspace() {
       <WorkspaceSidebar
         activeTab={activeTab}
         onSelectTab={tab => handleNavigate({ tab })}
-        badges={supabaseConfigured && currentDate ? badges : { chat: badges.chat }}
+        badges={(supabaseConfigured || localStock) && currentDate ? badges : { chat: badges.chat }}
         mobileOpen={mobileMenuOpen}
         onCloseMobile={() => setMobileMenuOpen(false)}
       />
@@ -403,7 +412,16 @@ export function FreshFlowWorkspace() {
               Memuat data dapur…
             </div>
           )}
-          {!loading && !loadError && !supabaseConfigured && activeTab !== 'chat' && (
+          {localStock && activeTab === 'overview' && (
+            <section className="panel space-y-3 p-6">
+              <h2 className="text-xl font-bold">Gudang lokal</h2>
+              <p>{summary.totalIngredients} bahan · {summary.usableBatchesCount} batch layak pakai · {summary.criticalIngredientsCount} bahan kritis</p>
+              <p className="text-sm text-slate-600">Stok gudang dan chat bisa dicoba tanpa Supabase. Data uji hilang saat server dimulai ulang.</p>
+              <button className="primary-button" onClick={() => handleNavigate({ tab: 'audit' })}>Buka stok gudang</button>
+            </section>
+          )}
+          {!loading && !loadError && !supabaseConfigured && activeTab !== 'chat' &&
+            !(localStock && (activeTab === 'audit' || activeTab === 'overview')) && (
             <section className="panel space-y-3 p-6">
               <h2 className="text-xl font-bold">Koneksi data belum diatur</h2>
               <p>Hubungi pengelola untuk menghubungkan Supabase, lalu muat ulang data.</p>
@@ -411,7 +429,7 @@ export function FreshFlowWorkspace() {
                 <summary className="font-semibold text-emerald-700">Petunjuk untuk pengelola</summary>
                 <ol className="mt-2 list-decimal space-y-1 pl-5">
                   <li>Salin <code>.env.example</code> ke <code>.env.local</code>. Isi <code>NEXT_PUBLIC_SUPABASE_URL</code> dan <code>NEXT_PUBLIC_SUPABASE_ANON_KEY</code>.</li>
-                  <li>Jalankan migrasi 001 sampai 005 dari folder <code>supabase/migrations</code> secara berurutan di SQL Editor Supabase.</li>
+                  <li>Jalankan migrasi 001 sampai 006 dari folder <code>supabase/migrations</code> secara berurutan di SQL Editor Supabase.</li>
                   <li>Untuk chat pelanggan, isi <code>SUPABASE_SERVICE_ROLE_KEY</code> dan <code>CHAT_ADMIN_KEY</code> di server.</li>
                   <li>Mulai ulang server dengan <code>npm run dev</code>.</li>
                 </ol>
@@ -438,8 +456,9 @@ export function FreshFlowWorkspace() {
             </p>
           )}
           {activeTab === 'chat' && <LiveChatTab onOpenCountChange={setOpenChatCount} />}
-          {supabaseConfigured && activeTab !== 'chat' && (
+          {(supabaseConfigured || (localStock && activeTab === 'audit')) && activeTab !== 'chat' && (
             <div hidden={!currentDate}>
+              {localStock && <p className="mb-4 rounded-xl bg-amber-50 px-4 py-3 text-sm text-amber-900">Mode uji lokal · Stok dan riwayat hilang saat server dimulai ulang.</p>}
               {activeTab === 'overview' && (
                 <OverviewDashboard
                   auditItems={auditItems}
@@ -456,14 +475,13 @@ export function FreshFlowWorkspace() {
 
               {activeTab === 'audit' && (
                 <WarehouseAuditTab
-                  supabaseConfigured={supabaseConfigured}
                   ingredients={ingredients}
                   auditItems={auditItems}
                   summary={summary}
                   onRefresh={loadWorkspaceData}
                   initialFilter={target.auditFilter}
                   initialForm={target.auditForm}
-                  onOpenReturns={batchId =>
+                  onOpenReturns={localStock ? undefined : batchId =>
                     handleNavigate({ tab: 'returns', returnsSubTab: 'create', batchId })
                   }
                 />

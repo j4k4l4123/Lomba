@@ -26,6 +26,17 @@ Implementasi terpadu **FreshFlow AI** menggunakan **Next.js (App Router + TypeSc
 6. **Live Chat Client Realtime (`chat_sessions`, `chat_messages`)**
    - Halaman pelanggan `/chat` dan tombol **Hubungi tim** terhubung ke **Pesan masuk**. Admin dapat menyalin tautan, membalas, mencari, menutup, dan membuka kembali percakapan.
 
+## Pengelolaan stok
+
+1. Buka **Stok gudang**, tambahkan bahan, lalu pilih **Catat stok masuk**. Pisahkan batch menurut lokasi dan tanggal kedaluwarsa.
+2. Pilih **Stok keluar** pada bahan. Pilihan otomatis mengambil batch dengan tanggal kedaluwarsa terdekat terlebih dahulu (FEFO). Untuk mengambil dari lokasi tertentu, pilih batch secara manual. Periksa perubahan saldo sebelum menyimpan.
+3. Untuk stok opname, buka **Rincian batch** → **Koreksi**. Masukkan jumlah fisik akhir dan alasan koreksi. Batch dengan saldo akhir nol keluar dari daftar aktif dan tetap tercatat di riwayat.
+4. Buka **Riwayat stok** untuk mencari di antara 100 perubahan terakhir per batch, termasuk saldo awal saat migrasi, penerimaan, pengeluaran, koreksi, perubahan eksternal dan penghapusan.
+
+Saldo menggunakan maksimal tiga desimal. Stok keluar mengikuti tanggal hari ini di WIB, meskipun tanggal audit diubah. Jika saldo salah satu batch berubah sejak pratinjau, semua perubahan transaksi ditolak. Muat ulang stok dan periksa ulang jumlahnya.
+
+Tanpa variabel Supabase, `npm run dev` memakai PostgreSQL sementara (PGlite) untuk gudang. Data uji hilang saat server dimulai ulang. Mode ini tidak tersedia di produksi. Untuk menyimpan stok di Supabase, jalankan `006_mutasi_stok.sql` setelah migrasi lama. Migrasi mencatat saldo awal tanpa mengubah jumlah stok yang ada. Hak akses mengikuti kebijakan prototipe gudang dari migrasi 001.
+
 ## Coba chat di dua tab
 1. Jalankan `npm run dev` dan buka [dasbor](http://localhost:3000/). Pilih **Pesan masuk** di menu Komunikasi.
 2. Klik **Buka chat pelanggan**. Masukkan nama dan pesan pertama, lalu pilih **Mulai percakapan**.
@@ -49,6 +60,7 @@ Tanpa konfigurasi Supabase, server pengembangan menyediakan mode uji chat di mem
    - `supabase/migrations/003_fitur_pengaman.sql`
    - `supabase/migrations/004_retur_bahan_baku.sql`
    - `supabase/migrations/005_chat_pelanggan.sql`
+   - `supabase/migrations/006_mutasi_stok.sql`
 3. Salin `.env.example` menjadi `.env.local`:
    ```bash
    cp .env.example .env.local
@@ -57,7 +69,7 @@ Tanpa konfigurasi Supabase, server pengembangan menyediakan mode uji chat di mem
 
 ## Menjalankan Secara Lokal
 ```bash
-npm install
+npm ci --legacy-peer-deps
 npm test
 npm run dev
 ```

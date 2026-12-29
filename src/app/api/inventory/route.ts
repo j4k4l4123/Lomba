@@ -1,4 +1,6 @@
 import { z } from 'zod';
+import { localBatches, localQuery, localStockEnabled } from '@/lib/stock/local';
+import { stockQuantity } from '@/lib/domain/stock';
 import {
   apiError,
   apiOk,
@@ -6,16 +8,11 @@ import {
   getSupabaseClient,
 } from '@/lib/supabase/server';
 
-const isoDateRegex = /^\d{4}-\d{2}-\d{2}$/;
-
 const createBatchSchema = z.object({
   ingredient_id: z.string().uuid('ID bahan tidak valid'),
-  quantity: z.coerce
-    .number()
-    .positive('Jumlah stok harus lebih dari 0'),
-  expires_at: z
-    .string()
-    .regex(isoDateRegex, 'Format tanggal kedaluwarsa harus YYYY-MM-DD'),
+  quantity: z.preprocess(value => typeof value === 'string' ? Number(value) : value,
+    stockQuantity.positive('Jumlah stok harus lebih dari 0')),
+  expires_at: z.iso.date('Tanggal kedaluwarsa tidak valid'),
   storage_location: z
     .string()
     .trim()
@@ -26,6 +23,7 @@ const createBatchSchema = z.object({
 });
 
 export async function GET() {
+  if (localStockEnabled()) return apiOk(await localBatches());
   const supabase = getSupabaseClient();
   if (!supabase) return apiSupabaseNotConfigured();
 
@@ -43,7 +41,7 @@ export async function GET() {
 
 export async function POST(request: Request) {
   const supabase = getSupabaseClient();
-  if (!supabase) return apiSupabaseNotConfigured();
+  if (!supabase && !localStockEnabled()) return apiSupabaseNotConfigured();
 
   let body: unknown;
   try {
@@ -57,6 +55,15 @@ export async function POST(request: Request) {
     return apiError(parsed.error.issues[0]?.message ?? 'Input tidak valid', 400);
   }
 
+  if (!supabase) {
+    const { ingredient_id, quantity, expires_at, storage_location, notes } = parsed.data;
+    const [batch] = await localQuery(
+      `insert into inventory_batches(ingredient_id,quantity,expires_at,storage_location,notes)
+       select id,$2,$3,$4,$5 from ingredients where id=$1 returning to_jsonb(inventory_batches) as data`,
+      [ingredient_id, quantity, expires_at, storage_location, notes || null],
+    );
+    return batch ? apiOk(batch, 201) : apiError('Bahan tidak ditemukan.', 404);
+  }
   const { data, error } = await supabase
     .from('inventory_batches')
     .insert({

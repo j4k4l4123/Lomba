@@ -2,6 +2,8 @@
 
 import {
   ChevronDown,
+  History,
+  Minus,
   Plus,
   Search,
   Trash2,
@@ -18,6 +20,8 @@ import type {
 } from '@/lib/domain/types';
 
 import { matchesAuditFilter, type AuditStatusFilter } from '@/lib/domain/audit-filters';
+import { StockMovementDialog, type StockSelection } from './StockMovementDialog';
+import { StockHistoryPanel } from './StockHistoryPanel';
 
 const filters = [
   { key: 'all', label: 'Semua' },
@@ -30,7 +34,6 @@ const filters = [
 const dateFormat = new Intl.DateTimeFormat('id-ID', { dateStyle: 'medium', timeZone: 'UTC' });
 
 interface WarehouseAuditTabProps {
-  supabaseConfigured: boolean;
   ingredients: Ingredient[];
   auditItems: InventoryAuditItem[];
   summary: InventoryAuditSummary;
@@ -80,7 +83,6 @@ const BATCH_BADGE: Record<BatchStatus, { label: string; className: string }> = {
 };
 
 export function WarehouseAuditTab({
-  supabaseConfigured,
   ingredients,
   auditItems,
   summary,
@@ -93,6 +95,8 @@ export function WarehouseAuditTab({
     useState<AuditStatusFilter>(initialFilter);
   const [searchQuery, setSearchQuery] = useState('');
   const [openDrawer, setOpenDrawer] = useState<ActiveFormDrawer>(initialForm);
+  const [movement, setMovement] = useState<StockSelection | null>(null);
+  const [showHistory, setShowHistory] = useState(false);
 
   const [ingName, setIngName] = useState('');
   const [ingUnit, setIngUnit] = useState('kg');
@@ -304,8 +308,16 @@ export function WarehouseAuditTab({
 
   return (
     <div className="space-y-5">
-      {auditItems.length > 0 && (
-        <div className="flex flex-wrap items-center gap-3">
+      {movement && (
+        <StockMovementDialog selection={movement} onClose={() => setMovement(null)} onRefresh={onRefresh}
+          onSaved={message => {
+            setMovement(null);
+            setFeedback({ type: 'success', message });
+            void onRefresh();
+          }} />
+      )}
+      <div className="flex flex-wrap items-center gap-3">
+        {auditItems.length > 0 && (
           <div className="relative min-w-52 flex-1">
             <Search className="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-slate-500"
               size={18} aria-hidden="true" />
@@ -313,20 +325,27 @@ export function WarehouseAuditTab({
               placeholder="Cari bahan atau lokasi" aria-label="Cari bahan atau lokasi"
               className="h-11 w-full rounded-xl border border-slate-300 bg-white pr-3 pl-10 text-sm" />
           </div>
+        )}
+        <button type="button" className="toolbar-button aria-expanded:bg-emerald-50 aria-expanded:text-emerald-700"
+          aria-expanded={showHistory} onClick={() => setShowHistory(!showHistory)}>
+          <History size={17} aria-hidden="true" /> Riwayat stok
+        </button>
+        {auditItems.length > 0 && (
           <div className="flex flex-wrap gap-2">
             <button type="button" aria-expanded={openDrawer === 'ingredient'}
               onClick={() => setOpenDrawer(openDrawer === 'ingredient' ? 'none' : 'ingredient')}
-              disabled={!supabaseConfigured} className="toolbar-button max-sm:px-2">
+              className="toolbar-button max-sm:px-2">
               Tambah bahan
             </button>
             <button type="button" aria-expanded={openDrawer === 'batch'}
               onClick={() => setOpenDrawer(openDrawer === 'batch' ? 'none' : 'batch')}
-              disabled={!supabaseConfigured} className="primary-button max-sm:gap-1 max-sm:px-2">
+              className="primary-button max-sm:gap-1 max-sm:px-2">
               <Plus size={17} aria-hidden="true" /> Catat stok masuk
             </button>
           </div>
-        </div>
-      )}
+        )}
+      </div>
+      {showHistory && <StockHistoryPanel auditItems={auditItems} />}
 
       {feedback && (
         <div
@@ -461,7 +480,7 @@ export function WarehouseAuditTab({
             </button>
             <button
               type="submit"
-              disabled={!supabaseConfigured || ingSubmitting}
+              disabled={ingSubmitting}
               className="inline-flex h-10 items-center gap-2 rounded-xl bg-emerald-600 px-5 text-xs font-semibold text-white transition-[background-color,transform] duration-150 hover:bg-emerald-700 active:scale-[0.98] disabled:bg-slate-300"
             >
               <Plus className="h-4 w-4" aria-hidden="true" />
@@ -603,7 +622,6 @@ export function WarehouseAuditTab({
             <button
               type="submit"
               disabled={
-                !supabaseConfigured ||
                 ingredients.length === 0 ||
                 batchSubmitting
               }
@@ -668,7 +686,6 @@ export function WarehouseAuditTab({
               <button
                 type="button"
                 onClick={() => setOpenDrawer('ingredient')}
-                disabled={!supabaseConfigured}
                 className="mt-4 inline-flex h-10 items-center gap-2 rounded-xl bg-emerald-600 px-4 text-xs font-semibold text-white hover:bg-emerald-700 disabled:bg-slate-300"
               >
                 <Plus className="h-4 w-4" aria-hidden="true" />
@@ -721,7 +738,7 @@ export function WarehouseAuditTab({
                             {item.expiredStock} {ingredient.unit}
                           </strong>
                         </div>
-                        <div className="flex gap-1">
+                        <div className="flex flex-wrap gap-1">
                           <button type="button" className="toolbar-button max-sm:px-2"
                             aria-label={`Tambah stok ${ingredient.name}`}
                             onClick={() => {
@@ -729,8 +746,15 @@ export function WarehouseAuditTab({
                               setOpenDrawer('batch');
                               window.scrollTo(0, 0);
                             }}>
-                            <Plus size={16} aria-hidden="true" /> <span className="hidden sm:inline">Stok</span>
+                            <Plus size={16} aria-hidden="true" /> Masuk
                           </button>
+                          {batches.length > 0 && (
+                            <button type="button" className="toolbar-button max-sm:px-2"
+                              aria-label={`Stok keluar ${ingredient.name}`}
+                              onClick={() => { setFeedback(null); setMovement({ item }); }}>
+                              <Minus size={16} aria-hidden="true" /> Stok keluar
+                            </button>
+                          )}
                           <button type="button" aria-label={`Hapus bahan ${ingredient.name}`}
                             onClick={() => void handleDeleteIngredient(ingredient.id, ingredient.name)}
                             className="grid size-11 place-items-center rounded-lg text-slate-500 hover:bg-rose-50 hover:text-rose-700">
@@ -754,14 +778,19 @@ export function WarehouseAuditTab({
                               <li key={batch.id} className="flex flex-wrap items-center gap-x-5 gap-y-2 py-3 text-sm">
                                 <strong>{batch.quantity} {ingredient.unit}</strong>
                                 <div className="min-w-44 flex-1">
-                                  <p>{batch.storage_location}</p>
+                                  <p>{batch.storage_location} · #{batch.id.slice(0,6)}</p>
                                   <p className="text-xs text-slate-500">Kedaluwarsa {dateFormat.format(new Date(batch.expires_at))}</p>
                                   {batch.notes && <p className="text-xs text-slate-600">{batch.notes}</p>}
                                 </div>
                                 <span className={`rounded-md px-2 py-1 text-xs font-medium ${status.className}`}>
                                   {status.label}
                                 </span>
-                                <div className="ml-auto flex gap-1">
+                                <div className="ml-auto flex flex-wrap gap-1">
+                                  <button type="button" className="toolbar-button"
+                                    aria-label={`Koreksi stok ${ingredient.name} di ${batch.storage_location}`}
+                                    onClick={() => { setFeedback(null); setMovement({ item, batchId: batch.id }); }}>
+                                    Koreksi
+                                  </button>
                                   {batch.status !== 'fresh' && batch.quantity > 0 && onOpenReturns && (
                                     <button type="button" onClick={() => onOpenReturns(batch.id)} className="toolbar-button">Retur</button>
                                   )}
