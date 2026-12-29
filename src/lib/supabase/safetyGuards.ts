@@ -1,6 +1,5 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type {
-  DraftPoStatus,
   DraftPurchaseOrder,
   IngredientPriceHistory,
   PendingReminderAction,
@@ -266,69 +265,6 @@ export async function listDraftPurchaseOrders(
     total_estimated_amount: toNumber(row.total_estimated_amount),
     reminder_stage: toNumber(row.reminder_stage) as ReminderStage,
   })) as DraftPurchaseOrder[];
-}
-
-export async function createDraftPurchaseOrder(
-  supabase: SupabaseClient,
-  input: {
-    po_reference: string;
-    total_estimated_amount: number;
-    target_date: string;
-    notes?: string | null;
-  },
-): Promise<DraftPurchaseOrder> {
-  const { data, error } = await supabase
-    .from('draft_purchase_orders')
-    .insert({
-      po_reference: input.po_reference.trim(),
-      status: 'pending_approval',
-      total_estimated_amount: input.total_estimated_amount,
-      target_date: input.target_date,
-      reminder_stage: 0,
-      notes: input.notes?.trim() || null,
-    })
-    .select('*')
-    .single();
-
-  if (error) {
-    if (error.code === '23505') {
-      throw new SafetyGuardStorageError(
-        'Nomor referensi draf PO sudah terdaftar.',
-        409,
-      );
-    }
-    throw new SafetyGuardStorageError(
-      `Gagal membuat draf PO: ${error.message}`,
-      500,
-    );
-  }
-
-  return {
-    ...data,
-    total_estimated_amount: toNumber(data.total_estimated_amount),
-    reminder_stage: toNumber(data.reminder_stage) as ReminderStage,
-  } as DraftPurchaseOrder;
-}
-
-export async function updateDraftPoStatus(
-  supabase: SupabaseClient,
-  id: string,
-  status: DraftPoStatus,
-): Promise<DraftPurchaseOrder> {
-  const { data, error } = await supabase
-    .from('draft_purchase_orders')
-    .update({ status })
-    .eq('id', id)
-    .select('*')
-    .single();
-
-  if (error) throw new Error(`Gagal memperbarui status PO: ${error.message}`);
-
-  return {
-    ...data,
-    total_estimated_amount: toNumber(data.total_estimated_amount),
-    reminder_stage: toNumber(data.reminder_stage) as ReminderStage,
-  } as DraftPurchaseOrder;
 }
 
 export async function listPoReminders(

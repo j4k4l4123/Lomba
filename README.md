@@ -64,6 +64,20 @@ Perkiraan awal memakai rata-rata hingga tujuh hari penjualan terbaru per menu. A
 
 Perhitungan berjalan di server tanpa layanan AI eksternal. Supabase menggunakan tabel dari migrasi 001 dan 003. Mode lokal menggunakan database sementara yang sama dengan gudang. Menu, resep, dan transaksi uji hilang saat server dimulai ulang.
 
+## Pemasok, draf pembelian, dan persetujuan
+
+1. Buka **Pengadaan → Pemasok**. Tambahkan pemasok dan simpan harga satuan, stok, serta ketersediaan tiap bahan di katalog. Pilih **Ubah katalog** untuk memperbarui penawaran. Pemasok nonaktif atau dengan koneksi selain online tidak dipilih.
+2. Dari hasil **Rencana belanja**, klik **Buat draf pembelian**. Hanya kebutuhan bersih yang positif akan terbawa. Untuk pengajuan manual, buka **Pengadaan → Draf & persetujuan → Buat draf PO**.
+3. Isi nama pengaju dan tanggal kebutuhan. Pilihan otomatis mengikuti urutan pemasok utama, prioritas, lalu harga. Setiap baris harus dapat dipenuhi satu pemasok. Pilihan dapat diubah sebelum pengajuan. Satu kali pengajuan menghasilkan satu PO per pemasok, hingga 100 bahan berbeda. Bila ada harga atau ketersediaan yang tidak sesuai, seluruh pengajuan dibatalkan.
+4. Buka nomor PO di **Draf & persetujuan**. Tinjau bahan, satuan, jumlah, harga, total dan tanggal. Isi nama peninjau, pilih **Setujui**, **Minta revisi** atau **Tolak**, lalu centang konfirmasi. Revisi dan penolakan wajib disertai alasan. Hanya keputusan pertama yang tersimpan.
+5. Untuk revisi, pilih **Perbaiki draf**. Pengajuan pengganti untuk satu pemasok mendapatkan nomor baru yang terhubung dengan draf lama. Draf lama tanpa rincian atau dengan target lewat perlu direvisi sebelum bisa disetujui.
+
+Setelah persetujuan, **Salin pesan pemasok** menyiapkan teks untuk dikirim secara manual. Aplikasi tidak mengirim pesanan, mengurangi stok, atau mencatat pembayaran. Harga dan ketersediaan diperiksa lagi saat persetujuan. Stok pemasok tidak direservasi.
+
+Untuk Supabase, jalankan migrasi `008_pesanan_pembelian.sql` setelah migrasi sebelumnya. Atur `SUPABASE_SERVICE_ROLE_KEY` dan kunci acak panjang `PO_APPROVAL_KEY` di server. Hanya berikan kunci persetujuan kepada peninjau. Nama peninjau diisi manual dan kunci dipakai bersama, sehingga identitas akun per orang belum diverifikasi. Akses baca dasbor dan pengelolaan katalog masih mengikuti kebijakan prototipe. Batasi akses ke tim internal.
+
+Di mode lokal tanpa Supabase, proses persetujuan dapat dicoba tanpa kunci jika `PO_APPROVAL_KEY` belum diatur. Data lokal hilang saat server dimulai ulang.
+
 ## Coba chat di dua tab
 1. Jalankan `npm run dev` dan buka [dasbor](http://localhost:3000/). Pilih **Pesan masuk** di menu Komunikasi.
 2. Klik **Buka chat pelanggan**. Masukkan nama dan pesan pertama, lalu pilih **Mulai percakapan**.
@@ -89,6 +103,7 @@ Tanpa konfigurasi Supabase, server pengembangan menyediakan mode uji chat di mem
    - `supabase/migrations/005_chat_pelanggan.sql`
    - `supabase/migrations/006_mutasi_stok.sql`
    - `supabase/migrations/007_otomasi_gudang.sql`
+   - `supabase/migrations/008_pesanan_pembelian.sql`
 3. Salin `.env.example` menjadi `.env.local`:
    ```bash
    cp .env.example .env.local
@@ -110,4 +125,5 @@ Buka `http://localhost:3000`.
    - `NEXT_PUBLIC_SUPABASE_ANON_KEY`
    - Untuk chat, `SUPABASE_SERVICE_ROLE_KEY` dan `CHAT_ADMIN_KEY` (khusus server)
    - Untuk pemicu otomatis, `SUPABASE_SERVICE_ROLE_KEY` dan `AUTOMATION_ADMIN_KEY` (khusus server)
+   - Untuk PO, `SUPABASE_SERVICE_ROLE_KEY` dan `PO_APPROVAL_KEY` (khusus server)
 3. Deploy!

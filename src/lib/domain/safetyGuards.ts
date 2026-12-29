@@ -74,6 +74,22 @@ export interface DraftPurchaseOrder {
   total_estimated_amount: number;
   target_date: string; // YYYY-MM-DD
   reminder_stage: ReminderStage;
+  supplier_id?: string | null;
+  supplier_name?: string | null;
+  supplier_phone?: string | null;
+  requested_by?: string | null;
+  reviewed_by?: string | null;
+  review_note?: string | null;
+  reviewed_at?: string | null;
+  revision_of?: string | null;
+  items?: {
+    ingredient_id: string;
+    name: string;
+    unit: string;
+    quantity: number;
+    unit_price: number;
+    subtotal: number;
+  }[];
   notes?: string | null;
   created_at?: string;
   updated_at?: string;

@@ -6,12 +6,14 @@ import {
   evaluateTieredReminders,
   filterBulkOrderAnomalies,
   resolveSupplierWithFallback,
+  type DraftPurchaseOrder,
+  type Supplier,
+  type SupplierCatalogItem,
 } from '@/lib/domain/safetyGuards';
 import { normalizeSupplierForSafety } from '@/lib/domain/supplier';
 import type { Ingredient } from '@/lib/domain/types';
 import {
   SafetyGuardStorageError,
-  createDraftPurchaseOrder,
   createSalesTransaction,
   createSupplier,
   dispatchTriggeredReminders,
@@ -22,7 +24,6 @@ import {
   listSupplierCatalog,
   listSuppliers,
   recordPriceHistory,
-  updateDraftPoStatus,
   upsertSupplierCatalogItem,
 } from '@/lib/supabase/safetyGuards';
 import {
@@ -79,24 +80,6 @@ const safetyGuardActionSchema = z.discriminatedUnion('action', [
     notes: z.string().trim().nullable().optional(),
   }),
   z.object({
-    action: z.literal('create_draft_po'),
-    po_reference: z.string().trim().min(1, 'Nomor referensi PO wajib diisi'),
-    total_estimated_amount: z.coerce.number().min(0, 'Estimasi total minimal 0'),
-    target_date: z.string().regex(isoDateRegex, 'Format tanggal harus YYYY-MM-DD'),
-    notes: z.string().trim().nullable().optional(),
-  }),
-  z.object({
-    action: z.literal('update_draft_po_status'),
-    id: z.string().uuid('ID draf PO tidak valid'),
-    status: z.enum([
-      'pending_approval',
-      'approved',
-      'revised',
-      'rejected',
-      'expired',
-    ]),
-  }),
-  z.object({
     action: z.literal('trigger_reminders'),
     simulatedTimeWib: z
       .string()
@@ -113,6 +96,22 @@ const safetyGuardActionSchema = z.discriminatedUnion('action', [
 
 export async function GET(request: Request) {
   const supabase = getSupabaseClient();
+  if (localStockEnabled()) {
+    const suppliers = await localQuery<Supplier>('select to_jsonb(s) as data from suppliers s order by priority_rank,name');
+    const catalogItems = await localQuery<SupplierCatalogItem>('select to_jsonb(c) as data from supplier_catalog c order by is_primary desc');
+    const draftPurchaseOrders = await localQuery<DraftPurchaseOrder>(
+      'select to_jsonb(d) as data from draft_purchase_orders d order by created_at desc,po_reference',
+    );
+    return apiOk({
+      suppliers, catalogItems, draftPurchaseOrders,
+      approvalKeyRequired: !!process.env.PO_APPROVAL_KEY?.trim(),
+      priceHistory: [], salesTransactions: [], poReminders: [],
+      evaluations: {
+        priceChecks: [], spikeAlertCount: 0, bulkOrderAnalysis: filterBulkOrderAnomalies([]),
+        reminderEvaluation: evaluateTieredReminders({ draftPurchaseOrders, existingReminders: [] }),
+      },
+    });
+  }
   if (!supabase) return apiSupabaseNotConfigured();
 
   const { searchParams } = new URL(request.url);
@@ -184,6 +183,7 @@ export async function GET(request: Request) {
 
     return apiOk({
       referenceDate,
+      approvalKeyRequired: true,
       suppliers,
       catalogItems,
       priceHistory,
@@ -224,8 +224,35 @@ export async function POST(request: Request) {
   const payload = parsed.data;
 
   if (!supabase) {
-    if (payload.action !== 'create_sales_transaction') return apiSupabaseNotConfigured();
     try {
+      if (payload.action === 'create_supplier') {
+        const [supplier] = await localQuery(
+          `insert into suppliers(name,phone,contact_phone,estimated_delivery_time,priority_rank,api_status,is_active)
+           values($1,$2,$2,$3,$4,$5,$6) on conflict(name) do nothing returning to_jsonb(suppliers) as data`,
+          [payload.name, payload.contact_phone || null, payload.estimated_delivery_time || null,
+            payload.priority_rank, payload.api_status, payload.is_active],
+        );
+        return supplier ? apiOk(supplier, 201) : apiError('Nama pemasok sudah terdaftar.', 409);
+      }
+      if (payload.action === 'update_supplier_status') {
+        const [supplier] = await localQuery(
+          'update suppliers set api_status=$2, is_active=coalesce($3,is_active) where id=$1 returning to_jsonb(suppliers) as data',
+          [payload.supplier_id, payload.api_status, payload.is_active ?? null],
+        );
+        return supplier ? apiOk(supplier) : apiError('Pemasok tidak ditemukan.', 404);
+      }
+      if (payload.action === 'upsert_catalog_item') {
+        const [entry] = await localQuery(
+          `insert into supplier_catalog(supplier_id,ingredient_id,unit_price,available_stock,is_primary,is_available)
+           values($1,$2,$3,$4,$5,$6) on conflict(supplier_id,ingredient_id) do update set
+           unit_price=excluded.unit_price, available_stock=excluded.available_stock,
+           is_primary=excluded.is_primary, is_available=excluded.is_available returning to_jsonb(supplier_catalog) as data`,
+          [payload.supplier_id, payload.ingredient_id, payload.unit_price, payload.available_stock,
+            payload.is_primary, payload.is_available],
+        );
+        return apiOk(entry, 201);
+      }
+      if (payload.action !== 'create_sales_transaction') return apiSupabaseNotConfigured();
       const [sale] = await localQuery(
         `insert into sales_transactions(menu_id,order_date,portions,order_type,is_anomaly,customer_label,anomaly_reason,notes)
          values($1,$2,$3,$4,$5,$6,$7,$8) returning to_jsonb(sales_transactions) as data`,
@@ -234,7 +261,7 @@ export async function POST(request: Request) {
       );
       return apiOk(sale, 201);
     } catch {
-      return apiError('Penjualan gagal disimpan. Periksa menu dan jumlah porsi.', 400);
+      return apiError('Data gagal disimpan. Periksa kembali isian dan ketersediaan data lokal.', 400);
     }
   }
 
@@ -277,20 +304,6 @@ export async function POST(request: Request) {
       case 'create_sales_transaction': {
         const created = await createSalesTransaction(supabase, payload);
         return apiOk(created, 201);
-      }
-
-      case 'create_draft_po': {
-        const created = await createDraftPurchaseOrder(supabase, payload);
-        return apiOk(created, 201);
-      }
-
-      case 'update_draft_po_status': {
-        const updated = await updateDraftPoStatus(
-          supabase,
-          payload.id,
-          payload.status,
-        );
-        return apiOk(updated);
       }
 
       case 'trigger_reminders': {

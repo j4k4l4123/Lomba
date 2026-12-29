@@ -15,6 +15,7 @@ interface BomCalculatorTabProps {
   storageReady: boolean;
   forecastPortions?: Record<string, string>;
   onForecast?: () => void;
+  onDraft?: (result: BomCalculationResult) => void;
   menus: MenuWithRecipe[];
   referenceDate: string;
   onOpenRecipes?: () => void;
@@ -24,6 +25,7 @@ export function BomCalculatorTab({
   storageReady,
   forecastPortions,
   onForecast,
+  onDraft,
   menus,
   referenceDate,
   onOpenRecipes,
@@ -294,6 +296,11 @@ Isi jumlah porsi yang akan dibuat. Stok layak pakai akan dikurangi dari kebutuha
               <span className="tabular-nums rounded-full bg-emerald-50 px-3 py-1 font-semibold text-emerald-700 ring-1 ring-inset ring-emerald-200">
                 {result.items.length - itemsToBuyCount} stok cukup
               </span>
+              {itemsToBuyCount > 0 && onDraft && (
+                <button type="button" className="primary-button" onClick={() => onDraft(result)}>
+                  Buat draf pembelian <ArrowRight size={16} />
+                </button>
+              )}
             </div>
           </div>
 

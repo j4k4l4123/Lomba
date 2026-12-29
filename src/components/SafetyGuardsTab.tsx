@@ -5,6 +5,7 @@ import {
   Bell,
   CheckCircle2,
   Clock,
+  ClipboardList,
   Filter,
   Plus,
   RefreshCw,
@@ -18,7 +19,6 @@ import {
   evaluateTieredReminders,
   resolveSupplierWithFallback,
   type BulkOrderFilterResult,
-  type DraftPoStatus,
   type DraftPurchaseOrder,
   type IngredientPriceHistory,
   type PoReminderRecord,
@@ -33,7 +33,10 @@ import {
 } from '@/lib/domain/safetyGuards';
 import type { Ingredient, MenuWithRecipe } from '@/lib/domain/types';
 
-type GuardSection = 'price' | 'fallback' | 'anomaly' | 'reminders';
+import type { OverviewNavigateTarget } from './OverviewDashboard';
+import { PurchaseOrders } from './PurchaseOrders';
+
+type GuardSection = 'orders' | 'price' | 'fallback' | 'anomaly' | 'reminders';
 
 interface EvaluatedCatalogPrice extends PriceSpikeResult {
   catalogItemId: string;
@@ -44,6 +47,7 @@ interface EvaluatedCatalogPrice extends PriceSpikeResult {
 
 interface SafetyGuardsApiPayload {
   referenceDate: string;
+  approvalKeyRequired: boolean;
   suppliers: Supplier[];
   catalogItems: SupplierCatalogItem[];
   priceHistory: IngredientPriceHistory[];
@@ -59,7 +63,9 @@ interface SafetyGuardsApiPayload {
 }
 
 interface SafetyGuardsTabProps {
-  supabaseConfigured: boolean;
+  storageReady: boolean;
+  local: boolean;
+  purchasePlan?: OverviewNavigateTarget['purchasePlan'];
   ingredients: Ingredient[];
   menus: MenuWithRecipe[];
   referenceDate: string;
@@ -76,12 +82,14 @@ function formatRupiah(amount: number): string {
 }
 
 export function SafetyGuardsTab({
-  supabaseConfigured,
+  storageReady,
+  local,
+  purchasePlan,
   ingredients,
   menus,
   referenceDate,
   onSuppliersChanged,
-  initialSection = 'price',
+  initialSection = 'orders',
 }: SafetyGuardsTabProps) {
   const effectiveDate = referenceDate || getTodayIso();
   const [section, setSection] = useState<GuardSection>(initialSection);
@@ -125,11 +133,7 @@ export function SafetyGuardsTab({
   const [txIsAnomaly, setTxIsAnomaly] = useState(false);
   const [txReason, setTxReason] = useState('');
 
-  // 4. Draft PO & tiered reminder controls
-  const [poRef, setPoRef] = useState('');
-  const [poAmount, setPoAmount] = useState('');
-  const [poTargetDate, setPoTargetDate] = useState(effectiveDate);
-  const [poNotes, setPoNotes] = useState('');
+  // 4. Tiered reminders
   const [simTimeWib, setSimTimeWib] = useState('');
   const [reminderChannel, setReminderChannel] =
     useState<ReminderChannel>('dashboard');
@@ -170,7 +174,7 @@ export function SafetyGuardsTab({
     : '';
 
   const reloadData = useCallback(async () => {
-    if (!supabaseConfigured) {
+    if (!storageReady) {
       setData(null);
       return;
     }
@@ -188,10 +192,10 @@ export function SafetyGuardsTab({
     } finally {
       setLoading(false);
     }
-  }, [effectiveDate, fetchSafetyData, validSimTimeWib, supabaseConfigured]);
+  }, [effectiveDate, fetchSafetyData, validSimTimeWib, storageReady]);
 
   useEffect(() => {
-    if (!supabaseConfigured) return;
+    if (!storageReady) return;
     let cancelled = false;
 
     fetchSafetyData(effectiveDate, validSimTimeWib)
@@ -215,7 +219,7 @@ export function SafetyGuardsTab({
     return () => {
       cancelled = true;
     };
-  }, [effectiveDate, fetchSafetyData, validSimTimeWib, supabaseConfigured]);
+  }, [effectiveDate, fetchSafetyData, validSimTimeWib, storageReady]);
 
   async function postAction(
     payload: Record<string, unknown>,
@@ -333,26 +337,6 @@ export function SafetyGuardsTab({
     }
   }
 
-  async function handleCreateDraftPo(e: FormEvent) {
-    e.preventDefault();
-    if (!poRef.trim() || !poAmount) return;
-    const ok = await postAction(
-      {
-        action: 'create_draft_po',
-        po_reference: poRef,
-        total_estimated_amount: Number(poAmount),
-        target_date: poTargetDate || effectiveDate,
-        notes: poNotes || null,
-      },
-      'Draf PO berhasil dibuat dengan status Menunggu Persetujuan.',
-    );
-    if (ok) {
-      setPoRef('');
-      setPoAmount('');
-      setPoNotes('');
-    }
-  }
-
   async function handleTriggerReminders() {
     if (simTimeWib.trim() && !validSimTimeWib) {
       setError('Format jam simulasi WIB harus HH:MM (contoh: 21:15 atau 22:05).');
@@ -374,25 +358,17 @@ export function SafetyGuardsTab({
   async function handleSupplierStatusChange(
     supplierId: string,
     apiStatus: SupplierApiStatus,
+    active?: boolean,
   ) {
     await postAction(
       {
         action: 'update_supplier_status',
         supplier_id: supplierId,
         api_status: apiStatus,
+        is_active: active,
       },
-      `Status API pemasok diperbarui ke ${apiStatus}.`,
-    );
-  }
-
-  async function handleDraftPoStatus(id: string, status: DraftPoStatus) {
-    await postAction(
-      {
-        action: 'update_draft_po_status',
-        id,
-        status,
-      },
-      `Status draf PO diperbarui ke ${status}.`,
+      active === undefined ? `Status API pemasok diperbarui ke ${apiStatus}.` :
+        active ? 'Pemasok diaktifkan.' : 'Pemasok dinonaktifkan.',
     );
   }
 
@@ -441,10 +417,11 @@ export function SafetyGuardsTab({
   const excludedCount =
     data?.evaluations.bulkOrderAnalysis.excludedAnomalies.length ?? 0;
   const dueReminderCount = liveReminderPreview.actions.length;
+  const pendingCount = data?.draftPurchaseOrders.filter(po => po.status === 'pending_approval').length ?? 0;
 
   return (
     <div className="space-y-6">
-      {!supabaseConfigured && (
+      {!storageReady && (
         <div className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-xs text-amber-800">
           Hubungkan Supabase dan jalankan migrasi{' '}
           <code>supabase/migrations/003_fitur_pengaman.sql</code> terlebih
@@ -464,13 +441,14 @@ export function SafetyGuardsTab({
         </div>
       )}
 
-      <div role="group" aria-label="Bagian pengadaan" className="grid grid-cols-2 gap-3 xl:grid-cols-4">
+      <div role="group" aria-label="Bagian pengadaan" className={local ? 'grid grid-cols-2 gap-3' : 'grid grid-cols-2 gap-3 xl:grid-cols-5'}>
         {([
-          ['price', 'Harga bahan', TrendingUp, `${spikeCount} lonjakan harga`],
           ['fallback', 'Pemasok', Truck, `${fallbackAvailableCount} pemasok online`],
+          ['orders', 'Draf & persetujuan', ClipboardList, `${pendingCount} menunggu`],
+          ['price', 'Harga bahan', TrendingUp, `${spikeCount} lonjakan harga`],
           ['anomaly', 'Pesanan besar', Filter, `${excludedCount} dikecualikan`],
           ['reminders', 'Pengingat PO', Bell, `${dueReminderCount} siap dikirim`],
-        ] as const).map(([key, label, Icon, detail]) => (
+        ] as const).filter(([key]) => !local || key === 'orders' || key === 'fallback').map(([key, label, Icon, detail]) => (
           <button key={key} type="button" onClick={() => setSection(key)} aria-pressed={section === key}
             className="flex flex-col items-start gap-1 rounded-xl border border-slate-200 bg-white p-3 text-left text-slate-700 transition-colors hover:border-emerald-700 aria-pressed:border-emerald-700 aria-pressed:bg-emerald-700 aria-pressed:text-white sm:p-4">
             <span className="flex items-center gap-2 text-xs font-semibold sm:text-base">
@@ -484,14 +462,25 @@ export function SafetyGuardsTab({
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h2 className="text-lg font-semibold">
           {{ price: 'Pantau kenaikan harga', fallback: 'Kelola pemasok dan katalog',
-            anomaly: 'Filter pesanan besar', reminders: 'Persetujuan pesanan pembelian (PO)' }[section]}
+            anomaly: 'Filter pesanan besar', reminders: 'Pengingat pesanan pembelian',
+            orders: 'Draf & persetujuan pembelian' }[section]}
         </h2>
         <button type="button" onClick={() => void reloadData()}
-          disabled={loading || !supabaseConfigured} className="toolbar-button disabled:opacity-50">
+          disabled={loading || !storageReady} className="toolbar-button disabled:opacity-50">
           <RefreshCw size={16} className={loading ? 'animate-spin' : ''} aria-hidden="true" />
           Perbarui pengadaan
         </button>
       </div>
+
+      {data && (
+        <div hidden={section !== 'orders'}>
+          <PurchaseOrders ingredients={ingredients} suppliers={data.suppliers}
+            catalog={data.catalogItems} orders={data.draftPurchaseOrders}
+            approvalKeyRequired={data.approvalKeyRequired} plan={purchasePlan}
+            onSuppliers={() => setSection('fallback')}
+            onRefresh={async () => { await reloadData(); await onSuppliersChanged?.(); }} />
+        </div>
+      )}
 
       {/* ==================== 1. PRICE SPIKE ALERT ==================== */}
       {section === 'price' && (
@@ -566,7 +555,7 @@ export function SafetyGuardsTab({
               </div>
               <button
                 type="submit"
-                disabled={submitting || !supabaseConfigured}
+                disabled={submitting || !storageReady}
                 className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-4 py-2 text-xs font-medium text-white hover:bg-emerald-700 disabled:opacity-50"
               >
                 <Plus className="h-3.5 w-3.5" />
@@ -766,7 +755,7 @@ export function SafetyGuardsTab({
                 </div>
                 <button
                   type="submit"
-                  disabled={submitting || !supabaseConfigured}
+                  disabled={submitting || !storageReady}
                   className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-4 py-2 text-xs font-medium text-white hover:bg-emerald-700 disabled:opacity-50"
                 >
                   <Plus className="h-3.5 w-3.5" />
@@ -779,7 +768,7 @@ export function SafetyGuardsTab({
               <h3 className="text-base font-semibold text-slate-900">
                 Tambah / Perbarui Katalog Harga &amp; Stok
               </h3>
-              <form onSubmit={handleUpsertCatalog} className="mt-3 space-y-3">
+              <form id="supplier-catalog-form" onSubmit={handleUpsertCatalog} className="mt-3 space-y-3">
                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                   <label className="flex min-w-0 flex-col justify-between gap-1 text-xs font-medium text-slate-700">
                     Pemasok
@@ -820,7 +809,7 @@ export function SafetyGuardsTab({
                     <input
                       type="number"
                       min="0"
-                      step="any"
+                      step="0.01"
                       value={catPrice}
                       onChange={(e) => setCatPrice(e.target.value)}
                       required
@@ -832,7 +821,7 @@ export function SafetyGuardsTab({
                     <input
                       type="number"
                       min="0"
-                      step="any"
+                      step="0.001"
                       value={catStock}
                       onChange={(e) => setCatStock(e.target.value)}
                       required
@@ -860,7 +849,7 @@ export function SafetyGuardsTab({
                 </div>
                 <button
                   type="submit"
-                  disabled={submitting || !supabaseConfigured}
+                  disabled={submitting || !storageReady}
                   className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-4 py-2 text-xs font-medium text-white hover:bg-emerald-700 disabled:opacity-50"
                 >
                   <Plus className="h-3.5 w-3.5" />
@@ -962,14 +951,18 @@ export function SafetyGuardsTab({
                   >
                     <div>
                       <p className="font-semibold text-slate-900">
-                        {sup.name} (Prioritas #{sup.priority_rank})
+                        {sup.name} (Prioritas #{sup.priority_rank}){!sup.is_active && ' · Nonaktif'}
                       </p>
                       <p className="text-slate-500">
                         {sup.estimated_delivery_time || 'Jam kirim belum diisi'} •{' '}
                         {sup.contact_phone || 'Kontak belum diisi'}
                       </p>
                     </div>
-                    <div className="flex items-center gap-1.5">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <button type="button" className="toolbar-button" disabled={submitting}
+                        onClick={() => void handleSupplierStatusChange(sup.id, sup.api_status, !sup.is_active)}>
+                        {sup.is_active ? 'Nonaktifkan' : 'Aktifkan'}
+                      </button>
                       {(['online', 'offline', 'degraded'] as const).map(
                         (st) => (
                           <button
@@ -1021,10 +1014,20 @@ export function SafetyGuardsTab({
                         {cat.is_primary ? '(Utama)' : '(Cadangan)'}
                       </span>
                       <span>
-                        {formatRupiah(cat.unit_price)} • Stok:{' '}
+                        Rp{cat.unit_price.toLocaleString('id-ID')} · Stok{' '}
                         {cat.available_stock}{' '}
                         {ingredientMap.get(cat.ingredient_id)?.unit ?? ''}
+                        {!cat.is_available && ' · Tidak tersedia'}
                       </span>
+                      <button type="button" className="toolbar-button" onClick={() => {
+                        setCatSupId(cat.supplier_id);
+                        setCatIngId(cat.ingredient_id);
+                        setCatPrice(String(cat.unit_price));
+                        setCatStock(String(cat.available_stock));
+                        setCatPrimary(cat.is_primary);
+                        setCatAvailable(cat.is_available);
+                        document.querySelector<HTMLInputElement>('#supplier-catalog-form input')?.focus();
+                      }}>Ubah katalog</button>
                     </div>
                   ))}
                 </div>
@@ -1124,7 +1127,7 @@ export function SafetyGuardsTab({
               </label>
               <button
                 type="submit"
-                disabled={submitting || !supabaseConfigured}
+                disabled={submitting || !storageReady}
                 className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-4 py-2 text-xs font-medium text-white hover:bg-emerald-700 disabled:opacity-50"
               >
                 <Plus className="h-3.5 w-3.5" />
@@ -1210,66 +1213,9 @@ export function SafetyGuardsTab({
       {section === 'reminders' && (
         <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
           <div className="space-y-5 rounded-xl border border-slate-200 bg-white p-5">
-            <div>
-              <h3 className="text-base font-semibold text-slate-900">
-                Buat Draf Purchase Order (PO)
-              </h3>
-              <form onSubmit={handleCreateDraftPo} className="mt-3 space-y-3">
-                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                  <label className="flex min-w-0 flex-col justify-between gap-1 text-xs font-medium text-slate-700">
-                    Nomor pesanan
-                    <input
-                      type="text"
-                      value={poRef}
-                      onChange={(e) => setPoRef(e.target.value)}
-                      placeholder="No. referensi PO"
-                      required
-                      className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm"
-                    />
-                  </label>
-                  <label className="flex min-w-0 flex-col justify-between gap-1 text-xs font-medium text-slate-700">
-                    Estimasi total (Rp)
-                    <input
-                      type="number"
-                      min="0"
-                      step="any"
-                      value={poAmount}
-                      onChange={(e) => setPoAmount(e.target.value)}
-                      required
-                      className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm"
-                    />
-                  </label>
-                </div>
-                <label className="flex min-w-0 flex-col justify-between gap-1 text-xs font-medium text-slate-700">
-                  Tanggal target
-                  <input
-                    type="date"
-                    value={poTargetDate}
-                    onChange={(e) => setPoTargetDate(e.target.value)}
-                    required
-                    className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm"
-                  />
-                </label>
-                <label className="flex min-w-0 flex-col justify-between gap-1 text-xs font-medium text-slate-700">
-                  Catatan (opsional)
-                  <input
-                    type="text"
-                    value={poNotes}
-                    onChange={(e) => setPoNotes(e.target.value)}
-                    className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm"
-                  />
-                </label>
-                <button
-                  type="submit"
-                  disabled={submitting || !supabaseConfigured}
-                  className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-4 py-2 text-xs font-medium text-white hover:bg-emerald-700 disabled:opacity-50"
-                >
-                  <Plus className="h-3.5 w-3.5" />
-                  Buat Draf PO
-                </button>
-              </form>
-            </div>
-
+            <button type="button" className="toolbar-button" onClick={() => setSection('orders')}>
+              Buka draf &amp; persetujuan
+            </button>
             <div className="border-t border-slate-100 pt-4">
               <h3 className="flex items-center gap-1.5 text-sm font-semibold text-slate-900">
                 <Clock className="h-4 w-4 text-amber-600" />
@@ -1320,7 +1266,7 @@ export function SafetyGuardsTab({
                 </label>
                 <button
                   type="button"
-                  disabled={submitting || !supabaseConfigured}
+                  disabled={submitting || !storageReady}
                   onClick={() => void handleTriggerReminders()}
                   className="inline-flex items-center gap-1.5 rounded-lg bg-amber-600 px-4 py-1.5 text-xs font-medium text-white hover:bg-amber-700 disabled:opacity-50"
                 >
@@ -1349,59 +1295,6 @@ export function SafetyGuardsTab({
           </div>
 
           <div className="space-y-4 rounded-xl border border-slate-200 bg-white p-5">
-            <h3 className="text-base font-semibold text-slate-900">
-              Daftar Draf PO ({data?.draftPurchaseOrders.length ?? 0})
-            </h3>
-            <div className="space-y-2">
-              {(data?.draftPurchaseOrders ?? []).map((po) => (
-                <div
-                  key={po.id}
-                  className="rounded-lg border border-slate-200 p-3 text-xs"
-                >
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <span className="font-semibold text-slate-900">
-                      {po.po_reference} — {formatRupiah(po.total_estimated_amount)}
-                    </span>
-                    <span className="rounded-full bg-slate-100 px-2 py-0.5 font-medium text-slate-700">
-                      {po.status} • Tahap {po.reminder_stage}/2
-                    </span>
-                  </div>
-                  <p className="mt-1 text-slate-500">
-                    Target: {po.target_date}
-                    {po.notes ? ` • ${po.notes}` : ''}
-                  </p>
-                  {po.status === 'pending_approval' && (
-                    <div className="mt-2 flex gap-2">
-                      <button
-                        type="button"
-                        disabled={submitting}
-                        onClick={() => void handleDraftPoStatus(po.id, 'approved')}
-                        className="rounded bg-emerald-600 px-2.5 py-1 text-white hover:bg-emerald-700 disabled:opacity-50"
-                      >
-                        Setujui
-                      </button>
-                      <button
-                        type="button"
-                        disabled={submitting}
-                        onClick={() => void handleDraftPoStatus(po.id, 'revised')}
-                        className="rounded bg-amber-500 px-2.5 py-1 text-white hover:bg-amber-600 disabled:opacity-50"
-                      >
-                        Revisi
-                      </button>
-                      <button
-                        type="button"
-                        disabled={submitting}
-                        onClick={() => void handleDraftPoStatus(po.id, 'rejected')}
-                        className="rounded bg-rose-600 px-2.5 py-1 text-white hover:bg-rose-700 disabled:opacity-50"
-                      >
-                        Tolak
-                      </button>
-                    </div>
-                  )}
-                </div>
-              ))}
-            </div>
-
             <div className="border-t border-slate-100 pt-4">
               <h4 className="text-xs font-semibold text-slate-700">
                 Log Pengingat Terkirim ({data?.poReminders.length ?? 0})

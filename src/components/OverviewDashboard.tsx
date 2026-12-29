@@ -25,7 +25,8 @@ export interface OverviewNavigateTarget {
   auditForm?: 'ingredient' | 'batch';
   createRecipe?: boolean;
   forecastPlan?: { date: string; portions: Record<string, string> };
-  safetySection?: 'price' | 'fallback' | 'anomaly' | 'reminders';
+  safetySection?: 'price' | 'fallback' | 'anomaly' | 'reminders' | 'orders';
+  purchasePlan?: { date: string; items: { ingredientId: string; quantity: number }[] };
   batchId?: string;
   returnsSubTab?: 'list' | 'create' | 'suppliers';
 }
@@ -121,7 +122,7 @@ export function OverviewDashboard({
   if (pendingPoCount || dueReminderCount) priorities.push({
     label: pendingPoCount ? `${pendingPoCount} pesanan menunggu persetujuan` : 'Pengingat pembelian',
     detail: dueReminderCount ? `${dueReminderCount} pengingat siap dikirim.` : 'Tinjau draf pesanan pembelian (PO).',
-    icon: Bell, tone: 'warning', target: { tab: 'safety', safetySection: 'reminders' },
+    icon: Bell, tone: 'warning', target: { tab: 'safety', safetySection: pendingPoCount ? 'orders' : 'reminders' },
   });
   if (activeReturnsCount) priorities.push({
     label: `${activeReturnsCount} retur sedang diproses`, detail: 'Periksa status klaim ke pemasok.',

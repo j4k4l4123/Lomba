@@ -373,7 +373,7 @@ export function FreshFlowWorkspace() {
     chat: { count: openChatCount, label: 'percakapan terbuka' },
   };
   const currentDate = summary.referenceDate === referenceDate;
-  const localTab = localStock && ['audit', 'recipes', 'forecast', 'bom'].includes(activeTab);
+  const localTab = localStock && ['audit', 'recipes', 'forecast', 'bom', 'safety'].includes(activeTab);
   const showDate = activeTab !== 'automation' && activeTab !== 'forecast' && !target.forecastPlan;
 
   return (
@@ -430,6 +430,7 @@ export function FreshFlowWorkspace() {
                 <button className="primary-button" onClick={() => handleNavigate({ tab: 'audit' })}>Buka stok gudang</button>
                 <button className="toolbar-button" onClick={() => handleNavigate({ tab: 'automation' })}>Pemicu otomatis</button>
                 <button className="toolbar-button" onClick={() => handleNavigate({ tab: 'forecast' })}>Prediksi permintaan</button>
+                <button className="toolbar-button" onClick={() => handleNavigate({ tab: 'safety', safetySection: 'orders' })}>Draf &amp; persetujuan</button>
               </div>
             </section>
           )}
@@ -442,7 +443,8 @@ export function FreshFlowWorkspace() {
                 <summary className="font-semibold text-emerald-700">Petunjuk untuk pengelola</summary>
                 <ol className="mt-2 list-decimal space-y-1 pl-5">
                   <li>Salin <code>.env.example</code> ke <code>.env.local</code>. Isi <code>NEXT_PUBLIC_SUPABASE_URL</code> dan <code>NEXT_PUBLIC_SUPABASE_ANON_KEY</code>.</li>
-                  <li>Jalankan migrasi 001 sampai 007 dari folder <code>supabase/migrations</code> secara berurutan di SQL Editor Supabase.</li>
+                  <li>Jalankan migrasi 001 sampai 008 dari folder <code>supabase/migrations</code> secara berurutan di SQL Editor Supabase.</li>
+                  <li>Untuk persetujuan pesanan, isi <code>SUPABASE_SERVICE_ROLE_KEY</code> dan <code>PO_APPROVAL_KEY</code> di server.</li>
                   <li>Untuk pemicu otomatis, isi <code>SUPABASE_SERVICE_ROLE_KEY</code> dan <code>AUTOMATION_ADMIN_KEY</code> di server.</li>
                   <li>Untuk chat pelanggan, isi <code>SUPABASE_SERVICE_ROLE_KEY</code> dan <code>CHAT_ADMIN_KEY</code> di server.</li>
                   <li>Mulai ulang server dengan <code>npm run dev</code>.</li>
@@ -532,6 +534,14 @@ export function FreshFlowWorkspace() {
                   referenceDate={target.forecastPlan?.date ?? referenceDate}
                   forecastPortions={target.forecastPlan?.portions}
                   onForecast={() => handleNavigate({ tab: 'forecast' })}
+                  onDraft={result => handleNavigate({
+                    tab: 'safety', safetySection: 'orders',
+                    purchasePlan: {
+                      date: result.referenceDate,
+                      items: result.items.filter(item => item.netPurchaseNeeded > 0)
+                        .map(item => ({ ingredientId: item.ingredientId, quantity: item.netPurchaseNeeded })),
+                    },
+                  })}
                   onOpenRecipes={() => handleNavigate({ tab: 'recipes', createRecipe: ingredients.length > 0 })}
                 />
               )}
@@ -554,7 +564,9 @@ export function FreshFlowWorkspace() {
 
               {activeTab === 'safety' && (
                 <SafetyGuardsTab
-                  supabaseConfigured={supabaseConfigured}
+                  storageReady={supabaseConfigured || localStock}
+                  local={localStock}
+                  purchasePlan={target.purchasePlan}
                   ingredients={ingredients}
                   menus={menus}
                   referenceDate={referenceDate}
