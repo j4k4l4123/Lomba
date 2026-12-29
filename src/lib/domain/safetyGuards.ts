@@ -80,6 +80,7 @@ export interface DraftPurchaseOrder {
   requested_by?: string | null;
   reviewed_by?: string | null;
   review_note?: string | null;
+  review_alerts?: string[];
   reviewed_at?: string | null;
   revision_of?: string | null;
   items?: {
@@ -156,7 +157,7 @@ export function detectPriceSpike(input: PriceSpikeInput): PriceSpikeResult {
     .filter((entry) => {
       if (entry.ingredient_id !== input.ingredientId) return false;
       const daysAgo = diffCalendarDays(referenceDate, entry.recorded_at);
-      return daysAgo >= 0 && daysAgo <= windowDays;
+      return daysAgo >= 1 && daysAgo <= windowDays;
     })
     .map((entry) => Number(entry.unit_price))
     .filter((price) => Number.isFinite(price) && price >= 0);
@@ -202,7 +203,7 @@ export function detectPriceSpike(input: PriceSpikeInput): PriceSpikeResult {
   const changePercent = round2(
     ((currentUnitPrice - weeklyAveragePrice) / weeklyAveragePrice) * 100,
   );
-  const isPriceSpike = changePercent > thresholdPercent;
+  const isPriceSpike = currentUnitPrice * 100 > weeklyAveragePrice * (100 + thresholdPercent);
 
   const sign = changePercent > 0 ? '+' : '';
   const message = isPriceSpike

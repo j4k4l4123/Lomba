@@ -2,6 +2,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { POST as purchase } from './route';
 import { GET as dashboard, POST as manage } from '../safety-guards/route';
 import { todayWib } from '@/lib/domain/stock';
+import { shiftDate } from '@/lib/domain/forecast';
 import { localBatches, localQuery } from '@/lib/stock/local';
 import type { DraftPurchaseOrder } from '@/lib/domain/safetyGuards';
 
@@ -89,6 +90,7 @@ describe('Persetujuan manusia', () => {
   it('mencatat satu keputusan meskipun ada dua permintaan dan tidak memutasi stok', async () => {
     const before = await localBatches();
     const body = submit(item(a,rice,2,10000), item(a,oil,1,11000));
+    body.target_date = shiftDate(todayWib(), 1);
     const [po] = (await (await purchase(post(body))).json()).data;
     expect(po.total_estimated_amount).toBe(31000);
     vi.stubEnv('PO_APPROVAL_KEY','secret');
@@ -126,9 +128,10 @@ describe('Persetujuan manusia', () => {
       has_table_privilege('anon','draft_purchase_orders','UPDATE'),
       has_table_privilege('authenticated','draft_purchase_orders','INSERT'),
       has_function_privilege('anon','review_purchase_draft(jsonb)','EXECUTE'),
-      has_function_privilege('service_role','review_purchase_draft(jsonb)','EXECUTE')
+      has_function_privilege('service_role','review_purchase_draft(jsonb)','EXECUTE'),
+      has_function_privilege('service_role','review_purchase_guarded(jsonb)','EXECUTE')
     ) as data`);
-    expect(permissions).toEqual([false,false,false,true]);
+    expect(permissions).toEqual([false,false,false,false,true]);
     vi.stubEnv('NODE_ENV','production');
     try {
       expect((await purchase(post(review(crypto.randomUUID())))).status).toBe(503);

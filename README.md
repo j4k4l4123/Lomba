@@ -22,7 +22,7 @@ Implementasi terpadu **FreshFlow AI** menggunakan **Next.js (App Router + TypeSc
    - **Price Spike Alert (>15%)**: deteksi otomatis lonjakan harga bahan baku dibanding rata-rata riwayat mingguan.
    - **Fallback Supplier Switching**: peralihan otomatis ke pemasok cadangan berdasarkan prioritas, status API, dan kecukupan stok.
    - **Filter Anomali Pesanan Besar**: menyaring lonjakan transaksi katering/event/bulk agar tidak mendistorsi prediksi kebutuhan harian.
-   - **Pengingat Persetujuan Bertingkat**: evaluasi & pengiriman pengingat draf Purchase Order (21.00 & 22.00 WIB) via dashboard atau WhatsApp.
+   - **Pengingat Persetujuan Bertingkat** mencatat pengingat draf pesanan pukul 21.00 dan 22.00 WIB saat evaluasi dijalankan. Pesan WhatsApp berupa draf.
 6. **Live Chat Client Realtime (`chat_sessions`, `chat_messages`)**
    - Halaman pelanggan `/chat` dan tombol **Hubungi tim** terhubung ke **Pesan masuk**. Admin dapat menyalin tautan, membalas, mencari, menutup, dan membuka kembali percakapan.
 
@@ -78,6 +78,31 @@ Untuk Supabase, jalankan migrasi `008_pesanan_pembelian.sql` setelah migrasi seb
 
 Di mode lokal tanpa Supabase, proses persetujuan dapat dicoba tanpa kunci jika `PO_APPROVAL_KEY` belum diatur. Data lokal hilang saat server dimulai ulang.
 
+## Pembukuan otomatis
+
+Buka **Pembukuan** dan pilih bulan jurnal. Pilih transaksi sumber, isi tanggal, nomor bukti serta nama pencatat. Periksa bukti sebelum mengonfirmasi. Jurnal bersifat permanen. Setiap transaksi sumber hanya bisa dicatat sekali per tahap.
+
+| Konfirmasi | Nilai | Debit | Kredit |
+| --- | --- | --- | --- |
+| Barang diterima dan faktur cocok dengan PO yang disetujui | Total PO | Pembelian bahan | Utang usaha |
+| Faktur sudah dilunasi di luar aplikasi | Nilai faktur | Utang usaha | Kas |
+| Pembayaran penjualan diterima | Nominal aktual dari bukti | Kas | Penjualan |
+
+Persetujuan PO sendiri tidak membuat jurnal. Penjualan tanpa bukti penerimaan tetap berada dalam daftar pilihan. Faktur dan pelunasan memakai total penuh, tanpa cicilan maupun selisih nilai faktur. Pencatatan tidak memindahkan uang atau mengubah stok fisik.
+
+Kas masuk, kas keluar, arus kas bersih, jurnal dan ekspor CSV mengikuti tanggal transaksi dalam bulan pilihan. Utang saat ini serta daftar PO dan faktur terbuka mencakup seluruh bulan. Untuk mencatat penerimaan penjualan lama, pilih bulan penjualan lalu isi tanggal pembayaran sebenarnya. Setelah konfirmasi, dasbor membuka bulan pembayaran.
+
+Migrasi `009_pembukuan.sql` menyimpan jurnal dan menambahkan harga faktur ke riwayat harga bahan. Supabase memerlukan `SUPABASE_SERVICE_ROLE_KEY` dan `BOOKKEEPING_KEY` khusus server. Kunci pembukuan diperlukan untuk membaca dan menulis jurnal. Mode lokal dapat dipakai tanpa kunci jika variabel tersebut kosong. Nama pencatat diisi manual.
+
+## Pengaman pengadaan
+
+- **Pengadaan → Harga bahan** membandingkan harga dengan rata-rata catatan per bahan dari seluruh pemasok dalam tujuh hari penuh sebelum tanggal audit. Kenaikan di atas 15% memicu peringatan. Jika belum ada acuan, dasbor menandainya.
+- **Draf & persetujuan** memeriksa kenaikan harga terhadap tujuh hari penuh sebelum hari ini di WIB, serta bahan yang juga ada pada PO menunggu atau disetujui untuk pemasok dan tanggal yang sama. Untuk melanjutkan persetujuan, periksa semua peringatan, tulis alasan, lalu centang konfirmasi tambahan. Server memeriksa ulang saat keputusan disimpan. Jika peringatan berubah, muat ulang pengadaan dan tinjau kembali.
+- **Pesanan besar** menampilkan transaksi khusus dan anomali. Transaksi khusus tetap bisa dibukukan meskipun tidak masuk prediksi reguler.
+- **Pengingat PO** menyediakan evaluasi manual dan simulasi pukul 21.00 dan 22.00 WIB. Setiap tahap hanya dicatat satu kali per PO. Simulasi yang disimpan ikut masuk riwayat. Tidak ada pesan eksternal yang dikirim.
+
+Jalankan `010_pengaman_pembelian.sql` setelah 009. Migrasi ini menutup jalur persetujuan lama dan menyimpan peringatan saat keputusan dibuat.
+
 ## Coba chat di dua tab
 1. Jalankan `npm run dev` dan buka [dasbor](http://localhost:3000/). Pilih **Pesan masuk** di menu Komunikasi.
 2. Klik **Buka chat pelanggan**. Masukkan nama dan pesan pertama, lalu pilih **Mulai percakapan**.
@@ -104,6 +129,8 @@ Tanpa konfigurasi Supabase, server pengembangan menyediakan mode uji chat di mem
    - `supabase/migrations/006_mutasi_stok.sql`
    - `supabase/migrations/007_otomasi_gudang.sql`
    - `supabase/migrations/008_pesanan_pembelian.sql`
+   - `supabase/migrations/009_pembukuan.sql`
+   - `supabase/migrations/010_pengaman_pembelian.sql`
 3. Salin `.env.example` menjadi `.env.local`:
    ```bash
    cp .env.example .env.local
@@ -126,4 +153,5 @@ Buka `http://localhost:3000`.
    - Untuk chat, `SUPABASE_SERVICE_ROLE_KEY` dan `CHAT_ADMIN_KEY` (khusus server)
    - Untuk pemicu otomatis, `SUPABASE_SERVICE_ROLE_KEY` dan `AUTOMATION_ADMIN_KEY` (khusus server)
    - Untuk PO, `SUPABASE_SERVICE_ROLE_KEY` dan `PO_APPROVAL_KEY` (khusus server)
+   - Untuk pembukuan, `SUPABASE_SERVICE_ROLE_KEY` dan `BOOKKEEPING_KEY` (khusus server)
 3. Deploy!

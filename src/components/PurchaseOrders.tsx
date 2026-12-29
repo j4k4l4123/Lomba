@@ -2,7 +2,7 @@
 
 import { ClipboardCopy, Plus, Trash2, Truck } from 'lucide-react';
 import { useRef, useState, type FormEvent } from 'react';
-import { resolveSupplierWithFallback, type DraftPurchaseOrder as Order, type Supplier, type SupplierCatalogItem } from '@/lib/domain/safetyGuards';
+import { detectPriceSpike, resolveSupplierWithFallback, type DraftPurchaseOrder as Order, type IngredientPriceHistory, type Supplier, type SupplierCatalogItem } from '@/lib/domain/safetyGuards';
 import { todayWib } from '@/lib/domain/stock';
 import type { Ingredient } from '@/lib/domain/types';
 import type { OverviewNavigateTarget } from './OverviewDashboard';
@@ -14,6 +14,8 @@ interface Props {
   orders: Order[];
   plan?: OverviewNavigateTarget['purchasePlan'];
   approvalKeyRequired: boolean;
+  alerts: Record<string, string[]> | null;
+  priceHistory: IngredientPriceHistory[];
   onSuppliers: () => void;
   onRefresh: () => Promise<void>;
 }
@@ -40,13 +42,13 @@ async function postOrder(payload: object, key = '') {
   return json.data;
 }
 
-type EditorProps = Pick<Props, 'ingredients' | 'suppliers' | 'catalog' | 'onSuppliers' | 'plan'> & {
+type EditorProps = Pick<Props, 'ingredients' | 'suppliers' | 'catalog' | 'priceHistory' | 'onSuppliers' | 'plan'> & {
   revision?: Order;
   close: () => void;
   submitted: (orders: Order[]) => void;
 };
 
-function DraftEditor({ ingredients, suppliers, catalog, onSuppliers, plan, revision, close, submitted }: EditorProps) {
+function DraftEditor({ ingredients, suppliers, catalog, priceHistory, onSuppliers, plan, revision, close, submitted }: EditorProps) {
   const [lines, setLines] = useState(() => {
     const initial = revision?.items?.length ? revision.items.map(item => ({
       ingredientId: item.ingredient_id, quantity: String(item.quantity), supplierId: '',
@@ -73,7 +75,11 @@ function DraftEditor({ ingredients, suppliers, catalog, onSuppliers, plan, revis
     const offer = eligible.find(item => item.supplier_id === supplierId);
     const subtotal = offer ? Math.round(Math.round(offer.unit_price * 100) * Math.round(quantity * 1000) / 1000) : 0;
     if (offer) totals.set(offer.supplier_id, (totals.get(offer.supplier_id) ?? 0) + subtotal);
-    return { ing, quantity, eligible, best, offer, subtotal };
+    const price = ing && offer && detectPriceSpike({
+      ingredientId: ing.id, ingredientName: ing.name, unit: ing.unit,
+      currentUnitPrice: offer.unit_price, referenceDate: today, priceHistory,
+    });
+    return { ing, quantity, eligible, best, offer, subtotal, price };
   });
   const valid = resolved.every(row => row.offer && row.ing && row.quantity > 0)
     && (!revision || totals.size === 1) && lines.length <= 100;
@@ -117,7 +123,7 @@ function DraftEditor({ ingredients, suppliers, catalog, onSuppliers, plan, revis
         </div>
         <p className="text-slate-600">Pilihan otomatis mengutamakan pemasok utama, lalu prioritas dan harga. Hanya pemasok online dengan stok cukup yang dapat dipilih.</p>
         {lines.map((line, i) => {
-          const { ing, eligible, best, offer, subtotal } = resolved[i];
+          const { ing, eligible, best, offer, subtotal, price } = resolved[i];
           return (
             <div key={i} className="space-y-2 border-t border-slate-200 pt-3">
               <div className="grid items-end gap-3 sm:grid-cols-[2fr_1fr] xl:grid-cols-[2fr_1fr_3fr_auto]">
@@ -150,6 +156,7 @@ function DraftEditor({ ingredients, suppliers, catalog, onSuppliers, plan, revis
                 {amount.format(offer.unit_price)}/{ing.unit} · Tersedia {qty.format(offer.available_stock)} {ing.unit} · <strong>{amount.format(subtotal / 100)}</strong>
               </p>}
               {best && !offer && <p className="text-amber-800">Tidak tersedia untuk jumlah ini. Pilih pemasok lain atau perbarui katalog.</p>}
+              {price?.isPriceSpike && <p className="rounded-xl bg-amber-50 p-3 text-amber-900">{price.message} Periksa penawaran lain sebelum mengajukan.</p>}
             </div>
           );
         })}
@@ -176,8 +183,9 @@ function DraftEditor({ ingredients, suppliers, catalog, onSuppliers, plan, revis
   );
 }
 
-function ReviewForm({ order, keyRequired, onComplete }: {
+function ReviewForm({ order, keyRequired, alerts, onComplete }: {
   order: Order;
+  alerts: string[];
   keyRequired: boolean;
   onComplete: (order: Order) => void;
 }) {
@@ -194,6 +202,7 @@ function ReviewForm({ order, keyRequired, onComplete }: {
       const updated = await postOrder({
         action: 'review', id: order.id, status: decision, confirmed: fields.has('confirmed'),
         reviewed_by: fields.get('reviewed_by'), review_note: fields.get('review_note'),
+        acknowledged_alerts: fields.has('acknowledged') ? alerts : [],
       }, String(fields.get('key') || ''));
       onComplete(updated);
     } catch (err) {
@@ -219,9 +228,15 @@ function ReviewForm({ order, keyRequired, onComplete }: {
             </select>
           </label>
         </div>
-        <label className="block">Alasan {decision === 'approved' ? '(opsional)' : 'revisi atau penolakan'}
-          <input name="review_note" required={decision !== 'approved'} maxLength={500} className={field} />
+        <label className="block">Alasan keputusan {decision === 'approved' && !alerts.length ? '(opsional)' : '(wajib)'}
+          <input name="review_note" required={decision !== 'approved' || !!alerts.length} maxLength={500} className={field} />
         </label>
+        {decision === 'approved' && alerts.length > 0 && (
+          <label className="flex items-start gap-2 text-amber-900">
+            <input type="checkbox" key={JSON.stringify(alerts)} name="acknowledged" required className="mt-1 size-4 shrink-0" />
+            Saya telah memeriksa peringatan di atas dan tetap menyetujui pesanan ini.
+          </label>
+        )}
         {keyRequired && <label className="block">Kunci persetujuan
           <input name="key" type="password" required autoComplete="off" className={field} />
         </label>}
@@ -297,6 +312,7 @@ export function PurchaseOrders(props: Props) {
         </div>
       )}
       {!props.ingredients.length && <p>Tambahkan bahan di Stok gudang terlebih dahulu.</p>}
+      {!props.alerts && <p role="alert">Pengaman PO belum tersedia. Periksa migrasi 010 dan kunci server sebelum meninjau.</p>}
       {!props.catalog.length && <p className="rounded-xl bg-amber-50 p-3 text-sm text-amber-900">Tambahkan pemasok dan isikan harga serta stok bahan di katalog. Kembali ke Draf &amp; persetujuan untuk melanjutkan.</p>}
       {editor && <DraftEditor {...props} plan={editor === 'plan' ? props.plan : undefined} revision={revision}
         close={() => setEditor(null)} submitted={created => {
@@ -315,6 +331,7 @@ export function PurchaseOrders(props: Props) {
       {!visible.length && <p className="panel p-5 text-sm text-slate-600">{orders.length ? 'Tidak ada pesanan dengan status ini.' : 'Belum ada draf. Mulai dari rencana belanja atau buat draf manual.'}</p>}
       {visible.map(order => {
         const replacement = orders.find(other => other.revision_of === order.id);
+        const alerts = order.status === 'pending_approval' ? props.alerts?.[order.id] ?? [] : order.review_alerts ?? [];
         return (
           <details key={order.id + order.status} className="panel p-4 text-sm sm:p-5">
             <summary>
@@ -324,12 +341,16 @@ export function PurchaseOrders(props: Props) {
                   order.status === 'approved' ? 'font-semibold text-emerald-700' : 'font-semibold text-rose-700'}>{labels[order.status]}</span>
                 <span>Target {order.target_date}</span>
                 <strong>{amount.format(order.total_estimated_amount)}</strong>
+                {alerts.length > 0 && <span className="rounded-lg bg-amber-100 px-2 py-1 font-semibold text-amber-900">{alerts.length} peringatan</span>}
               </span>
             </summary>
             <div className="mt-4 space-y-2">
               {order.supplier_phone && <p>Kontak pemasok · {order.supplier_phone}</p>}
               <p>Pengaju · {order.requested_by || 'Tidak tercatat'} {order.created_at && '· ' + timestamp(order.created_at)}</p>
               {order.notes && <p>Catatan · {order.notes}</p>}
+              {alerts.length > 0 && <ul className="list-disc space-y-1 rounded-xl bg-amber-50 py-3 pr-3 pl-7 text-amber-900">
+                {alerts.map(alert => <li key={alert}>{alert}</li>)}
+              </ul>}
               {order.revision_of && <p>Revisi dari {refFor(order.revision_of)}</p>}
               <ul className="divide-y divide-slate-200 rounded-xl bg-slate-50 px-3">
                 {order.items?.map(item => (
@@ -343,8 +364,8 @@ export function PurchaseOrders(props: Props) {
               {order.review_note && <p>Alasan · {order.review_note}</p>}
               {replacement && <p>Diajukan ulang sebagai {replacement.po_reference}</p>}
             </div>
-            {order.status === 'pending_approval' && !refreshing && (
-              <ReviewForm order={order} keyRequired={approvalKeyRequired}
+            {order.status === 'pending_approval' && !refreshing && props.alerts && (
+              <ReviewForm order={order} keyRequired={approvalKeyRequired} alerts={alerts}
                 onComplete={updated => void finish(updated.po_reference + ' · ' + labels[updated.status])} />
             )}
             {order.status === 'revised' && !replacement && (

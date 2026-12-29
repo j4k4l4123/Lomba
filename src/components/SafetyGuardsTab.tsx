@@ -34,6 +34,7 @@ import {
 import type { Ingredient, MenuWithRecipe } from '@/lib/domain/types';
 
 import type { OverviewNavigateTarget } from './OverviewDashboard';
+import { todayWib } from '@/lib/domain/stock';
 import { PurchaseOrders } from './PurchaseOrders';
 
 type GuardSection = 'orders' | 'price' | 'fallback' | 'anomaly' | 'reminders';
@@ -48,6 +49,7 @@ interface EvaluatedCatalogPrice extends PriceSpikeResult {
 interface SafetyGuardsApiPayload {
   referenceDate: string;
   approvalKeyRequired: boolean;
+  purchaseAlerts: Record<string, string[]> | null;
   suppliers: Supplier[];
   catalogItems: SupplierCatalogItem[];
   priceHistory: IngredientPriceHistory[];
@@ -64,7 +66,6 @@ interface SafetyGuardsApiPayload {
 
 interface SafetyGuardsTabProps {
   storageReady: boolean;
-  local: boolean;
   purchasePlan?: OverviewNavigateTarget['purchasePlan'];
   ingredients: Ingredient[];
   menus: MenuWithRecipe[];
@@ -83,7 +84,6 @@ function formatRupiah(amount: number): string {
 
 export function SafetyGuardsTab({
   storageReady,
-  local,
   purchasePlan,
   ingredients,
   menus,
@@ -103,7 +103,7 @@ export function SafetyGuardsTab({
   const [priceIngId, setPriceIngId] = useState('');
   const [priceSupId, setPriceSupId] = useState('');
   const [priceAmount, setPriceAmount] = useState('');
-  const [priceDate, setPriceDate] = useState(effectiveDate);
+  const [priceDate, setPriceDate] = useState(() => effectiveDate > todayWib() ? todayWib() : effectiveDate);
   const [simPriceIngId, setSimPriceIngId] = useState('');
   const [simPriceValue, setSimPriceValue] = useState('');
 
@@ -351,7 +351,7 @@ export function SafetyGuardsTab({
     }
     await postAction(
       payload,
-      'Evaluasi & pengiriman pengingat bertingkat selesai diproses.',
+      'Pengingat dicatat di dasbor. Tidak ada pesan eksternal yang dikirim.',
     );
   }
 
@@ -441,14 +441,14 @@ export function SafetyGuardsTab({
         </div>
       )}
 
-      <div role="group" aria-label="Bagian pengadaan" className={local ? 'grid grid-cols-2 gap-3' : 'grid grid-cols-2 gap-3 xl:grid-cols-5'}>
+      <div role="group" aria-label="Bagian pengadaan" className="grid grid-cols-2 gap-3 xl:grid-cols-5">
         {([
           ['fallback', 'Pemasok', Truck, `${fallbackAvailableCount} pemasok online`],
           ['orders', 'Draf & persetujuan', ClipboardList, `${pendingCount} menunggu`],
           ['price', 'Harga bahan', TrendingUp, `${spikeCount} lonjakan harga`],
           ['anomaly', 'Pesanan besar', Filter, `${excludedCount} dikecualikan`],
-          ['reminders', 'Pengingat PO', Bell, `${dueReminderCount} siap dikirim`],
-        ] as const).filter(([key]) => !local || key === 'orders' || key === 'fallback').map(([key, label, Icon, detail]) => (
+          ['reminders', 'Pengingat PO', Bell, `${dueReminderCount} jatuh tempo`],
+        ] as const).map(([key, label, Icon, detail]) => (
           <button key={key} type="button" onClick={() => setSection(key)} aria-pressed={section === key}
             className="flex flex-col items-start gap-1 rounded-xl border border-slate-200 bg-white p-3 text-left text-slate-700 transition-colors hover:border-emerald-700 aria-pressed:border-emerald-700 aria-pressed:bg-emerald-700 aria-pressed:text-white sm:p-4">
             <span className="flex items-center gap-2 text-xs font-semibold sm:text-base">
@@ -476,6 +476,7 @@ export function SafetyGuardsTab({
         <div hidden={section !== 'orders'}>
           <PurchaseOrders ingredients={ingredients} suppliers={data.suppliers}
             catalog={data.catalogItems} orders={data.draftPurchaseOrders}
+            alerts={data.purchaseAlerts} priceHistory={data.priceHistory}
             approvalKeyRequired={data.approvalKeyRequired} plan={purchasePlan}
             onSuppliers={() => setSection('fallback')}
             onRefresh={async () => { await reloadData(); await onSuppliersChanged?.(); }} />
@@ -528,6 +529,7 @@ export function SafetyGuardsTab({
                     Tanggal Catat
                   </label>
                   <input id="field-priceDate"
+                    max={todayWib()}
                     type="date"
                     value={priceDate}
                     onChange={(e) => setPriceDate(e.target.value)}
@@ -615,6 +617,7 @@ export function SafetyGuardsTab({
             <h3 className="text-base font-semibold text-slate-900">
               Harga katalog dan rata-rata 7 hari
             </h3>
+            <p className="text-sm text-slate-600">Acuan memakai tujuh hari penuh sebelum tanggal audit. Saat menyetujui PO, sistem selalu memeriksa tujuh hari sebelum hari ini di WIB.</p>
             {(data?.evaluations.priceChecks ?? []).length === 0 ? (
               <p className="text-xs text-slate-500">
                 Tambahkan produk ke katalog untuk mendeteksi kenaikan harga di atas 15%.{' '}
@@ -647,7 +650,7 @@ export function SafetyGuardsTab({
                         }`}
                       >
                         {item.isPriceSpike
-                          ? `+${item.changePercent}% SPIKE`
+                          ? `+${item.changePercent}% · Lonjakan`
                           : item.status === 'no_history'
                             ? 'Belum Ada Acuan'
                             : `${item.changePercent >= 0 ? '+' : ''}${item.changePercent}% Normal`}
@@ -1252,7 +1255,7 @@ export function SafetyGuardsTab({
               </div>
               <div className="mt-3 flex flex-wrap items-center gap-3">
                 <label className="flex min-w-0 flex-col justify-between gap-1 text-xs font-medium text-slate-700">
-                  Kirim melalui
+                  Kategori pengingat
                   <select
                     value={reminderChannel}
                     onChange={(e) =>
@@ -1260,8 +1263,8 @@ export function SafetyGuardsTab({
                     }
                     className="w-full rounded-lg border border-slate-200 px-3 py-1.5 text-xs"
                   >
-                    <option value="dashboard">Channel: Dashboard</option>
-                    <option value="whatsapp">Channel: WhatsApp</option>
+                    <option value="dashboard">Dasbor</option>
+                    <option value="whatsapp">Draf WhatsApp</option>
                   </select>
                 </label>
                 <button
@@ -1271,7 +1274,7 @@ export function SafetyGuardsTab({
                   className="inline-flex items-center gap-1.5 rounded-lg bg-amber-600 px-4 py-1.5 text-xs font-medium text-white hover:bg-amber-700 disabled:opacity-50"
                 >
                   <Bell className="h-3.5 w-3.5" />
-                  Kirim &amp; Simpan Pengingat ({liveReminderPreview.actions.length})
+                  Catat pengingat ({liveReminderPreview.actions.length})
                 </button>
               </div>
 
@@ -1297,7 +1300,7 @@ export function SafetyGuardsTab({
           <div className="space-y-4 rounded-xl border border-slate-200 bg-white p-5">
             <div className="border-t border-slate-100 pt-4">
               <h4 className="text-xs font-semibold text-slate-700">
-                Log Pengingat Terkirim ({data?.poReminders.length ?? 0})
+                Riwayat pengingat ({data?.poReminders.length ?? 0})
               </h4>
               <div className="mt-2 max-h-48 space-y-1.5 overflow-y-auto text-xs">
                 {(data?.poReminders ?? []).map((rem, idx) => (

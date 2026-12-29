@@ -25,6 +25,7 @@ const command = z.discriminatedUnion('action', [
     id: z.uuid(),
     reviewed_by: name,
     review_note: note,
+    acknowledged_alerts: z.array(z.string()).optional(),
     status: z.enum(['approved','revised','rejected']),
   }),
 ]);
@@ -33,9 +34,10 @@ function failure(error: unknown) {
   const code = (error as {code?: string})?.code;
   if (code === '23505') return apiError('Pengajuan ini sudah tersimpan. Muat ulang daftar pesanan.', 409);
   if (code === 'P0002') return apiError('Draf sudah diputuskan atau tidak ditemukan. Muat ulang daftar.', 409);
+  if (code === 'P0003') return apiError('Perbarui pengadaan, periksa peringatan terbaru dan tulis alasan persetujuan.', 409);
   if (code === 'P0001') return apiError('Periksa kembali harga, stok pemasok, tanggal, dan rincian draf. Ajukan revisi bila perlu.', 409);
   if (code === '22023' || code === '22003') return apiError('Periksa jumlah, total, tanggal, dan bahan yang berulang.', 400);
-  return apiError('Pesanan gagal diproses. Periksa koneksi dan migrasi 008_pesanan_pembelian.sql.', 503);
+  return apiError('Pesanan gagal diproses. Periksa koneksi dan migrasi hingga 010.', 503);
 }
 
 export async function POST(request: Request) {
@@ -61,7 +63,7 @@ export async function POST(request: Request) {
     }
   }
 
-  const action = review ? 'review_purchase_draft' : 'create_purchase_drafts';
+  const action = review ? 'review_purchase_guarded' : 'create_purchase_drafts';
   const status = review ? 200 : 201;
   try {
     if (local) {

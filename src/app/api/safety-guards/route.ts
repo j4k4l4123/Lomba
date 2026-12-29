@@ -1,6 +1,6 @@
 import { z } from 'zod';
-import { localQuery, localStockEnabled } from '@/lib/stock/local';
-import { getTodayIsoDate } from '@/lib/domain/inventory-audit';
+import { localIngredients, localQuery, localStockEnabled } from '@/lib/stock/local';
+import { todayWib } from '@/lib/domain/stock';
 import {
   detectPriceSpike,
   evaluateTieredReminders,
@@ -9,6 +9,9 @@ import {
   type DraftPurchaseOrder,
   type Supplier,
   type SupplierCatalogItem,
+  type IngredientPriceHistory,
+  type PoReminderRecord,
+  type SalesTransaction,
 } from '@/lib/domain/safetyGuards';
 import { normalizeSupplierForSafety } from '@/lib/domain/supplier';
 import type { Ingredient } from '@/lib/domain/types';
@@ -33,7 +36,7 @@ import {
   getSupabaseClient,
 } from '@/lib/supabase/server';
 
-const isoDateRegex = /^\d{4}-\d{2}-\d{2}$/;
+
 const timeWibRegex = /^([01]?\d|2[0-3]):[0-5]\d$/;
 
 const safetyGuardActionSchema = z.discriminatedUnion('action', [
@@ -66,7 +69,7 @@ const safetyGuardActionSchema = z.discriminatedUnion('action', [
     ingredient_id: z.string().uuid('ID bahan baku tidak valid'),
     supplier_id: z.string().uuid('ID pemasok tidak valid').nullable().optional(),
     unit_price: z.coerce.number().min(0, 'Harga satuan minimal 0'),
-    recorded_at: z.string().regex(isoDateRegex, 'Format tanggal harus YYYY-MM-DD'),
+    recorded_at: z.iso.date().refine(date => date <= todayWib(), 'Tanggal harga tidak boleh di masa depan'),
   }),
   z.object({
     action: z.literal('create_sales_transaction'),
@@ -94,30 +97,34 @@ const safetyGuardActionSchema = z.discriminatedUnion('action', [
   }),
 ]);
 
+const localOrders = () => localQuery<DraftPurchaseOrder>(
+  'select to_jsonb(d) as data from draft_purchase_orders d order by created_at desc,po_reference',
+);
+const localReminders = () => localQuery<PoReminderRecord>(
+  'select to_jsonb(r) as data from po_reminders r order by triggered_at desc',
+);
+
+async function localData() {
+  return Promise.all([
+    localIngredients().then(data => ({ data, error: null })),
+    localQuery<Supplier>('select to_jsonb(s) as data from suppliers s order by priority_rank,name'),
+    localQuery<SupplierCatalogItem>('select to_jsonb(c) as data from supplier_catalog c order by is_primary desc'),
+    localQuery<IngredientPriceHistory>('select to_jsonb(h) as data from ingredient_price_history h order by recorded_at desc'),
+    localQuery<SalesTransaction>('select to_jsonb(t) as data from sales_transactions t order by order_date desc, created_at desc'),
+    localOrders(),
+    localReminders(),
+    localQuery<Record<string, string[]>>('select purchase_alerts() as data').then(([data]) => ({ data })),
+  ]);
+}
+
 export async function GET(request: Request) {
   const supabase = getSupabaseClient();
-  if (localStockEnabled()) {
-    const suppliers = await localQuery<Supplier>('select to_jsonb(s) as data from suppliers s order by priority_rank,name');
-    const catalogItems = await localQuery<SupplierCatalogItem>('select to_jsonb(c) as data from supplier_catalog c order by is_primary desc');
-    const draftPurchaseOrders = await localQuery<DraftPurchaseOrder>(
-      'select to_jsonb(d) as data from draft_purchase_orders d order by created_at desc,po_reference',
-    );
-    return apiOk({
-      suppliers, catalogItems, draftPurchaseOrders,
-      approvalKeyRequired: !!process.env.PO_APPROVAL_KEY?.trim(),
-      priceHistory: [], salesTransactions: [], poReminders: [],
-      evaluations: {
-        priceChecks: [], spikeAlertCount: 0, bulkOrderAnalysis: filterBulkOrderAnomalies([]),
-        reminderEvaluation: evaluateTieredReminders({ draftPurchaseOrders, existingReminders: [] }),
-      },
-    });
-  }
-  if (!supabase) return apiSupabaseNotConfigured();
+  if (!supabase && !localStockEnabled()) return apiSupabaseNotConfigured();
 
   const { searchParams } = new URL(request.url);
   const dateParam = searchParams.get('date');
   const referenceDate =
-    dateParam && isoDateRegex.test(dateParam) ? dateParam : getTodayIsoDate();
+    dateParam && z.iso.date().safeParse(dateParam).success ? dateParam : todayWib();
 
   const timeParam = searchParams.get('simulatedTimeWib')?.trim() ?? '';
   const simulatedTimeWib =
@@ -132,7 +139,8 @@ export async function GET(request: Request) {
       salesTransactions,
       draftPurchaseOrders,
       poReminders,
-    ] = await Promise.all([
+      alerts,
+    ] = supabase ? await Promise.all([
       supabase.from('ingredients').select('*').order('name', { ascending: true }),
       listSuppliers(supabase),
       listSupplierCatalog(supabase),
@@ -140,7 +148,8 @@ export async function GET(request: Request) {
       listSalesTransactions(supabase),
       listDraftPurchaseOrders(supabase),
       listPoReminders(supabase),
-    ]);
+      supabase.rpc('purchase_alerts'),
+    ]) : await localData();
 
     if (ingredientsRes.error) {
       return apiError(ingredientsRes.error.message, 500);
@@ -183,7 +192,8 @@ export async function GET(request: Request) {
 
     return apiOk({
       referenceDate,
-      approvalKeyRequired: true,
+      approvalKeyRequired: !!supabase || !!process.env.PO_APPROVAL_KEY?.trim(),
+      purchaseAlerts: alerts.data ?? null,
       suppliers,
       catalogItems,
       priceHistory,
@@ -225,6 +235,33 @@ export async function POST(request: Request) {
 
   if (!supabase) {
     try {
+      if (payload.action === 'record_price_history') {
+        const [row] = await localQuery(
+          `insert into ingredient_price_history(ingredient_id,supplier_id,unit_price,recorded_at)
+           values($1,$2,$3,$4) returning to_jsonb(ingredient_price_history) as data`,
+          [payload.ingredient_id, payload.supplier_id ?? null, payload.unit_price, payload.recorded_at],
+        );
+        return apiOk(row, 201);
+      }
+      if (payload.action === 'trigger_reminders') {
+        const evaluation = evaluateTieredReminders({
+          draftPurchaseOrders: await localOrders(), existingReminders: await localReminders(),
+          simulatedTimeWib: payload.simulatedTimeWib, channel: payload.channel,
+        });
+        const saved = await localQuery(`
+          with inserted as (
+            insert into po_reminders(draft_po_id,stage,scheduled_label,channel,message)
+            select d.id,a.stage,a."scheduledLabel",a.channel,a.message
+            from jsonb_to_recordset($1::jsonb) a("draftPoId" uuid,stage smallint,"scheduledLabel" text,channel text,message text)
+            join draft_purchase_orders d on d.id=a."draftPoId" and d.status='pending_approval'
+            on conflict(draft_po_id,stage) do nothing returning *
+          ), advanced as (
+            update draft_purchase_orders d set reminder_stage=i.stage from inserted i
+            where d.id=i.draft_po_id and d.reminder_stage<i.stage
+          )
+          select to_jsonb(i) as data from inserted i`, [JSON.stringify(evaluation.actions)]);
+        return apiOk({ evaluation, savedCount: saved.length, saved });
+      }
       if (payload.action === 'create_supplier') {
         const [supplier] = await localQuery(
           `insert into suppliers(name,phone,contact_phone,estimated_delivery_time,priority_rank,api_status,is_active)

@@ -24,14 +24,17 @@ export async function createStockPreview() {
 
 const runtime = globalThis as typeof globalThis & {
   stockPreview?: Promise<PGlite>;
-  warehouseReadyV8?: Promise<PGlite>;
+  warehouseReadyV10?: Promise<PGlite>;
   scheduledStock?: boolean;
 };
 
 // Reuse the in-memory warehouse and a single server timer across hot reloads.
 async function startLocalScheduler() {
   const db = await (runtime.stockPreview ??= createStockPreview());
-  for (const file of ['003_fitur_pengaman.sql', '007_otomasi_gudang.sql', '008_pesanan_pembelian.sql']) {
+  for (const file of [
+    '003_fitur_pengaman.sql', '007_otomasi_gudang.sql', '008_pesanan_pembelian.sql',
+    '009_pembukuan.sql', '010_pengaman_pembelian.sql',
+  ]) {
     await db.exec(await readFile(join(process.cwd(), 'supabase/migrations', file), 'utf8'));
   }
   if (!process.env.VITEST && !runtime.scheduledStock) {
@@ -47,7 +50,7 @@ async function startLocalScheduler() {
 
 export async function localQuery<T>(sql: string, params: unknown[] = []) {
   if (!localStockEnabled()) throw new Error('Mode lokal tidak aktif.');
-  const db = await (runtime.warehouseReadyV8 ??= startLocalScheduler());
+  const db = await (runtime.warehouseReadyV10 ??= startLocalScheduler());
   const result = await db.query<{ data: T }>(sql, params);
   return result.rows.map(row => row.data);
 }
