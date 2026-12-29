@@ -22,11 +22,30 @@ export async function createStockPreview() {
   return db;
 }
 
-const runtime = globalThis as typeof globalThis & { stockPreview?: Promise<PGlite> };
+const runtime = globalThis as typeof globalThis & {
+  stockPreview?: Promise<PGlite>;
+  stockReady?: Promise<PGlite>;
+  scheduledStock?: boolean;
+};
+
+// Reuse the in-memory warehouse and a single server timer across hot reloads.
+async function startLocalScheduler() {
+  const db = await (runtime.stockPreview ??= createStockPreview());
+  await db.exec(await readFile(join(process.cwd(), 'supabase/migrations/007_otomasi_gudang.sql'), 'utf8'));
+  if (!process.env.VITEST && !runtime.scheduledStock) {
+    const tick = () => db.query('select public.run_stock_check(false)');
+    await tick();
+    setInterval(() => {
+      void tick().catch(error => console.error('Pemeriksaan stok lokal gagal', error));
+    }, 30_000).unref();
+    runtime.scheduledStock = true;
+  }
+  return db;
+}
 
 export async function localQuery<T>(sql: string, params: unknown[] = []) {
   if (!localStockEnabled()) throw new Error('Mode lokal tidak aktif.');
-  const db = await (runtime.stockPreview ??= createStockPreview());
+  const db = await (runtime.stockReady ??= startLocalScheduler());
   const result = await db.query<{ data: T }>(sql, params);
   return result.rows.map(row => row.data);
 }

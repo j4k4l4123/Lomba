@@ -1,13 +1,14 @@
 'use client';
 
 import {
-  BookOpen, House, Inbox, RotateCcw, ShieldCheck, ShoppingBasket, Warehouse, X,
+  AlarmClock, BookOpen, House, Inbox, RotateCcw, ShieldCheck, ShoppingBasket, Warehouse, X,
 } from 'lucide-react';
 import { useEffect, useRef } from 'react';
 
 export const TAB_META = {
   overview: { title: 'Beranda', icon: House },
   audit: { title: 'Stok gudang', icon: Warehouse },
+  automation: { title: 'Pemicu otomatis', icon: AlarmClock },
   recipes: { title: 'Menu & resep', icon: BookOpen },
   bom: { title: 'Rencana belanja', icon: ShoppingBasket },
   safety: { title: 'Pengadaan', icon: ShieldCheck },
@@ -19,7 +20,7 @@ export type WorkspaceTabKey = keyof typeof TAB_META;
 
 const groups = [
   { title: '', items: ['overview'] },
-  { title: 'Dapur', items: ['audit', 'recipes', 'bom'] },
+  { title: 'Dapur', items: ['audit', 'automation', 'recipes', 'bom'] },
   { title: 'Pembelian', items: ['safety', 'returns'] },
   { title: 'Komunikasi', items: ['chat'] },
 ] as const;

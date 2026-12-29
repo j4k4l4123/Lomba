@@ -14,6 +14,7 @@ import type {
 import { BomCalculatorTab } from './BomCalculatorTab';
 import { ClientChatWidget } from './ClientChatWidget';
 import { LiveChatTab } from './LiveChatTab';
+import { AutomationTab } from './AutomationTab';
 import {
   OverviewDashboard,
   type OverviewNavigateTarget,
@@ -389,7 +390,7 @@ export function FreshFlowWorkspace() {
               className="mr-auto text-xl font-bold tracking-tight outline-none sm:text-2xl">
               {TAB_META[activeTab].title}
             </h1>
-            <div className="order-last flex w-full items-center gap-2 sm:order-none sm:w-auto">
+            {activeTab !== 'automation' && <div className="order-last flex w-full items-center gap-2 sm:order-none sm:w-auto">
               <label className="toolbar-button h-11 flex-1 cursor-pointer justify-between py-0 focus-within:border-emerald-700">
                 <span className="text-xs text-slate-500 max-[355px]:sr-only sm:sr-only xl:not-sr-only">Tanggal audit</span>
                 <input id="global-audit-date" type="date" value={referenceDate}
@@ -401,7 +402,7 @@ export function FreshFlowWorkspace() {
                 className="toolbar-button disabled:opacity-50">
                 <RefreshCw size={18} className={loading ? 'animate-spin' : ''} aria-hidden="true" />
               </button>
-            </div>
+            </div>}
             <ClientChatWidget onSessionCreated={() => void loadWorkspaceData()} />
           </div>
         </header>
@@ -416,11 +417,14 @@ export function FreshFlowWorkspace() {
             <section className="panel space-y-3 p-6">
               <h2 className="text-xl font-bold">Gudang lokal</h2>
               <p>{summary.totalIngredients} bahan · {summary.usableBatchesCount} batch layak pakai · {summary.criticalIngredientsCount} bahan kritis</p>
-              <p className="text-sm text-slate-600">Stok gudang dan chat bisa dicoba tanpa Supabase. Data uji hilang saat server dimulai ulang.</p>
-              <button className="primary-button" onClick={() => handleNavigate({ tab: 'audit' })}>Buka stok gudang</button>
+              <p className="text-sm text-slate-600">Stok gudang, pemicu otomatis, dan chat bisa dicoba tanpa Supabase. Data uji hilang saat server dimulai ulang.</p>
+              <div className="flex flex-wrap gap-3">
+                <button className="primary-button" onClick={() => handleNavigate({ tab: 'audit' })}>Buka stok gudang</button>
+                <button className="toolbar-button" onClick={() => handleNavigate({ tab: 'automation' })}>Pemicu otomatis</button>
+              </div>
             </section>
           )}
-          {!loading && !loadError && !supabaseConfigured && activeTab !== 'chat' &&
+          {!loading && !loadError && !supabaseConfigured && activeTab !== 'chat' && activeTab !== 'automation' &&
             !(localStock && (activeTab === 'audit' || activeTab === 'overview')) && (
             <section className="panel space-y-3 p-6">
               <h2 className="text-xl font-bold">Koneksi data belum diatur</h2>
@@ -429,7 +433,8 @@ export function FreshFlowWorkspace() {
                 <summary className="font-semibold text-emerald-700">Petunjuk untuk pengelola</summary>
                 <ol className="mt-2 list-decimal space-y-1 pl-5">
                   <li>Salin <code>.env.example</code> ke <code>.env.local</code>. Isi <code>NEXT_PUBLIC_SUPABASE_URL</code> dan <code>NEXT_PUBLIC_SUPABASE_ANON_KEY</code>.</li>
-                  <li>Jalankan migrasi 001 sampai 006 dari folder <code>supabase/migrations</code> secara berurutan di SQL Editor Supabase.</li>
+                  <li>Jalankan migrasi 001 sampai 007 dari folder <code>supabase/migrations</code> secara berurutan di SQL Editor Supabase.</li>
+                  <li>Untuk pemicu otomatis, isi <code>SUPABASE_SERVICE_ROLE_KEY</code> dan <code>AUTOMATION_ADMIN_KEY</code> di server.</li>
                   <li>Untuk chat pelanggan, isi <code>SUPABASE_SERVICE_ROLE_KEY</code> dan <code>CHAT_ADMIN_KEY</code> di server.</li>
                   <li>Mulai ulang server dengan <code>npm run dev</code>.</li>
                 </ol>
@@ -456,7 +461,8 @@ export function FreshFlowWorkspace() {
             </p>
           )}
           {activeTab === 'chat' && <LiveChatTab onOpenCountChange={setOpenChatCount} />}
-          {(supabaseConfigured || (localStock && activeTab === 'audit')) && activeTab !== 'chat' && (
+          {activeTab === 'automation' && <AutomationTab onWarehouse={() => handleNavigate({ tab: 'audit' })} />}
+          {(supabaseConfigured || (localStock && activeTab === 'audit')) && activeTab !== 'chat' && activeTab !== 'automation' && (
             <div hidden={!currentDate}>
               {localStock && <p className="mb-4 rounded-xl bg-amber-50 px-4 py-3 text-sm text-amber-900">Mode uji lokal · Stok dan riwayat hilang saat server dimulai ulang.</p>}
               {activeTab === 'overview' && (

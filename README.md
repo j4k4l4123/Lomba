@@ -37,6 +37,21 @@ Saldo menggunakan maksimal tiga desimal. Stok keluar mengikuti tanggal hari ini 
 
 Tanpa variabel Supabase, `npm run dev` memakai PostgreSQL sementara (PGlite) untuk gudang. Data uji hilang saat server dimulai ulang. Mode ini tidak tersedia di produksi. Untuk menyimpan stok di Supabase, jalankan `006_mutasi_stok.sql` setelah migrasi lama. Migrasi mencatat saldo awal tanpa mengubah jumlah stok yang ada. Hak akses mengikuti kebijakan prototipe gudang dari migrasi 001.
 
+## Pemicu otomatis
+
+Buka **Dapur → Pemicu otomatis**. Kedua pemicu dapat dijeda secara terpisah. Pilih **Simpan pengaturan** setelah mengubah jam atau sakelar.
+
+- **Jadwal harian** berjalan sekali per tanggal WIB, awalnya pukul 20.00. Jika penjadwal terlambat, pemeriksaan dijalankan saat aktif kembali pada hari yang sama. Mengubah jam sesudah laporan terbit tidak menggandakan laporan hari itu.
+- **Pemicu stok kritis** memeriksa saldo akhir setelah mutasi atau perubahan batas aman. Stok kedaluwarsa tidak dihitung. Setiap bahan memiliki paling banyak satu peringatan aktif sampai stok pulih atau bahan dihapus. Saat pemicu dijeda, peringatan lama tetap bisa berakhir.
+- **Periksa sekarang** mencatat laporan manual terpisah. Buka rincian untuk melihat stok di bawah batas aman, batch yang kedaluwarsa hari ini atau besok, serta batch yang sudah kedaluwarsa. Periksa stok yang sudah kritis sebelum pemicu diaktifkan dengan cara ini.
+- Riwayat menampilkan 30 aktivitas terakhir. Hasil hanya muncul di dasbor. Pemeriksaan tidak mengubah persediaan, membuat pesanan, atau mengirim pesan.
+
+Di mode lokal, penjadwal mulai saat server pertama kali mengakses data gudang dan memeriksa jadwal setiap 30 detik selama server pengembangan berjalan. Pengaturan dan riwayat lokal ikut hilang saat server dimulai ulang.
+
+Untuk Supabase, jalankan `007_otomasi_gudang.sql` setelah 006. Migrasi mendaftarkan tugas `freshflow-stock-check` setiap menit jika `pg_cron` tersedia. Pastikan tugas aktif di [Supabase Cron](https://supabase.com/docs/guides/cron/quickstart). Dasbor memberi peringatan jika penjadwal belum aktif atau tidak terdeteksi selama lebih dari 150 detik. Jika ekstensi belum tersedia, aktifkan Cron lalu jalankan ulang 007.
+
+Di server, isi `SUPABASE_SERVICE_ROLE_KEY` dan kunci acak panjang `AUTOMATION_ADMIN_KEY`. Masukkan hanya kunci admin otomasi saat menyimpan pengaturan atau memeriksa manual. Seperti data stok, riwayat dapat dibaca pengunjung dasbor. Batasi akses dasbor ke tim internal.
+
 ## Coba chat di dua tab
 1. Jalankan `npm run dev` dan buka [dasbor](http://localhost:3000/). Pilih **Pesan masuk** di menu Komunikasi.
 2. Klik **Buka chat pelanggan**. Masukkan nama dan pesan pertama, lalu pilih **Mulai percakapan**.
@@ -61,6 +76,7 @@ Tanpa konfigurasi Supabase, server pengembangan menyediakan mode uji chat di mem
    - `supabase/migrations/004_retur_bahan_baku.sql`
    - `supabase/migrations/005_chat_pelanggan.sql`
    - `supabase/migrations/006_mutasi_stok.sql`
+   - `supabase/migrations/007_otomasi_gudang.sql`
 3. Salin `.env.example` menjadi `.env.local`:
    ```bash
    cp .env.example .env.local
@@ -81,4 +97,5 @@ Buka `http://localhost:3000`.
    - `NEXT_PUBLIC_SUPABASE_URL`
    - `NEXT_PUBLIC_SUPABASE_ANON_KEY`
    - Untuk chat, `SUPABASE_SERVICE_ROLE_KEY` dan `CHAT_ADMIN_KEY` (khusus server)
+   - Untuk pemicu otomatis, `SUPABASE_SERVICE_ROLE_KEY` dan `AUTOMATION_ADMIN_KEY` (khusus server)
 3. Deploy!
